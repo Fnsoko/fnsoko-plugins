@@ -1,6 +1,6 @@
 ---
 name: fnsoko-money-coach
-description: Use when someone works on their money with the Fnsoko Money Planner - setting it up, connecting their money data (M-Pesa or bank SMS into the planner's SMS Inbox, M-Pesa or bank statements), building their money profile and plan, processing the SMS inbox on request or on a daily/weekly schedule, moving an old planner into the new one, insights from their data (leaks, fees, Fuliza cost, spending pace, what-ifs, cash crunch, payday patterns, health check, dashboards), budgeting, 50/30/20, emergency fund, debt, goals, net worth, retirement - or when teaching a Fnsoko money class.
+description: Use when someone works on their money with the Fnsoko Money Planner - setting it up, connecting their money data (connecting their phone so M-Pesa and bank SMS reach the planner, M-Pesa or bank statements), building their money profile and plan, processing the SMS inbox on request or on a daily/weekly schedule, moving an old planner into the new one, insights from their data (leaks, fees, Fuliza cost, spending pace, what-ifs, cash crunch, payday patterns, health check, dashboards), budgeting, 50/30/20, emergency fund, debt, goals, net worth, retirement - or when teaching a Fnsoko money class.
 ---
 
 # Fnsoko Money Coach
@@ -14,7 +14,7 @@ Follow this order. **Data comes before the interview**, so the person sees their
 1. **Get the planner.** They make their own copy with the link on their order page or email. Already have one? Go on.
 2. **Opening checks** (below): find the planner, check its version, read what it already holds.
 3. **Connect their money data** (the quick win):
-   - **SMS inbox** for money from today on (`references/sms-inbox.md` Part 1). About 15 minutes, once.
+   - **Connect my phone** so money texts (M-Pesa and each bank or wallet they use) reach the planner from today on (`references/sms-inbox.md` Part 1, step by step, ending with a KSh 10 test). About 15 minutes, once.
    - **Statements** for the months before (`references/statement-import.md`). Start with the last full month.
    - Either one is enough to start. Both is best. Don't import the same weeks both ways.
    - Show what landed straight away: money in and out, the biggest categories, one insight.
@@ -70,7 +70,7 @@ The planner works out the step (v9: Home and Workings "Current step"; v7: My Mon
 | The person says… | Mode | Read |
 |---|---|---|
 | "I just bought the planner", "help me get started", "set me up" | The journey above, from step 2 | this file, then the files each step names |
-| "Automate my M-Pesa / bank messages", "set up the SMS inbox", "sort my messages", a scheduled run | SMS inbox: set up, process, schedule | `references/sms-inbox.md` |
+| "Connect my phone", "automate my M-Pesa / bank messages", "set up the SMS inbox", "sort my messages", a scheduled run | SMS inbox: set up, process, schedule | `references/sms-inbox.md` |
 | "Update my planner", sends statements, "here's my M-Pesa statement" | Import statements | `references/statement-import.md` |
 | "Help me build my profile", "fill in my Setup", "I don't know where my money goes" | Profile: prefill from data, then the interview for the gaps | `references/coaching-modes.md` §1 |
 | "Help me plan next month", "make me a budget" | Plan the month | `references/coaching-modes.md` §2 |
