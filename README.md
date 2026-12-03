@@ -16,7 +16,7 @@ fnsoko-plugins/                       ← marketplace "fnsoko"
 
 | Skill | What it does |
 |---|---|
-| `fnsoko-money-coach` | Reads your M-Pesa or bank statements, builds your money profile, plans and reviews your month, and helps with your emergency fund, debt payoff, goals and retirement. Gives you something back too: a weekly check-in, what-ifs, money leaks and your money dashboard (this month, debt-free date, emergency fund, goals, year, net worth and future). Works with the planner's SMS automation: when you import a statement, it skips anything your SMS already logged, and it coaches you towards 50/30/20 one Future step at a time. Always ends with your Money Ladder step and your one next move. |
+| `fnsoko-money-coach` | Sets you up data first: connects your M-Pesa and bank SMS and imports your statements so your planner fills itself, then builds your profile from what it sees and asks only about the gaps. Plans and reviews your month, helps with your emergency fund, debt payoff, goals and retirement, and can move an old planner into the new one. Gives you something back too: a weekly check-in, what-ifs, money leaks and your money dashboard (this month, debt-free date, emergency fund, goals, year, net worth and future). Supports the v9 planner (Dec 2026) and v7. Works with the planner's SMS automation: when you import a statement, it skips anything your SMS already logged, and it coaches you towards 50/30/20 one Future step at a time. Always ends with your Money Ladder step and your one next move. |
 
 New skills get added to Fnsoko Money Skills over time.
 
@@ -69,7 +69,7 @@ Any tool that supports Agent Skills can use the `plugins/fnsoko-money-skills/ski
 
 ## Automate your money messages (optional)
 
-Your phone can send every transaction SMS (M-Pesa, your bank, Airtel Money…) straight into your planner. Claude then sorts them into your Money Log on a daily or weekly schedule and sends you a short check-in. On a paid Claude plan, scheduled tasks in the Claude app (Cowork) run in the cloud, so the check-in arrives even when your computer is off.
+Your phone can send every transaction SMS (M-Pesa, your bank, Airtel Money…) straight into your planner. The planner sorts the standard ones by itself; Claude or ChatGPT sorts the rest on a weekly (or daily) schedule and sends you a short check-in. On a paid Claude plan, scheduled tasks in the Claude app (Cowork) run in the cloud, so the check-in arrives even when your computer is off. In ChatGPT, use **Scheduled tasks** (say "do this every Sunday evening" after a check-in).
 
 1. Copy the **[SMS-ready Fnsoko Money Planner](https://docs.google.com/spreadsheets/d/1mrwU5XZhVREIratO49QUjQzJqZSXxQ9JJP2mJ8HCiig/copy)**. It includes the SMS Inbox tab and its script.
 2. In your copy: **Extensions → Apps Script → Deploy → New deployment → Web app** (Execute as Me, Who has access Anyone). Copy the link ending in `/exec`, and keep it private.

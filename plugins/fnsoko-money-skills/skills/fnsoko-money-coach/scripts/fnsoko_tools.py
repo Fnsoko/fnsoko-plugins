@@ -7,6 +7,12 @@ Subcommands
   sort    parsed.json --planner P --out S   -> apply My Rules, find own-account transfers, fees, reversals, refunds
   write   sorted.json --planner P --answers A --out NEW.xlsx -> write rows, new rules and closing balances
   export  sorted.json [--answers A]         -> paste-ready text for Google Sheets
+  migrate OLD --into NEW --out OUT          -> move a v7 (or v6) planner into a fresh v9 copy
+  insights / dashboard                      -> what the numbers say (see references/insights.md)
+
+A v9 planner can be given as an .xlsx file or as Google Sheets reads (a .json file of each tab from A1, see
+references/tracker-map.md). With reads, `write` and `migrate` save Google Sheets writes (range + values) to send with
+the connector instead of a new .xlsx.
   log     --folder F --mode M ...           -> opt-in, anonymous usage line (no names, no amounts)
 
 Privacy: account numbers, phone numbers, receipt codes and full personal names never leave the parse step.
@@ -17,10 +23,9 @@ from collections import defaultdict, OrderedDict
 
 # Planner versions this skill can read and write, newest first. Policy: the current version and the
 # one before it. When a new planner version comes out, add it at the front, keep the previous one,
-# and drop the one before that. If the new version moves a cell this script reads or writes
-# (Setup categories, My Rules, Money Log, Month-End accounts, My Emergency Fund H11, My Goals C15:C26),
-# add it to the layout table below (layout(ver)). See references/maintenance.md.
-SUPPORTED_VERSIONS = ('FNSOKO-PLANNER-v7', 'FNSOKO-PLANNER-v6')
+# and drop the one before that. v9 (Dec 2026) is a new layout with its own reader and writer (the "v9 planner"
+# section below); v7 uses the layout table (layout(ver)). See references/maintenance.md.
+SUPPORTED_VERSIONS = ('FNSOKO-PLANNER-v9', 'FNSOKO-PLANNER-v7')
 CURRENT_VERSION = SUPPORTED_VERSIONS[0]
 EXPECTED_VERSION = CURRENT_VERSION  # kept for older callers
 
@@ -552,8 +557,12 @@ def load_planner(path, data_only=False):
 
 
 def planner_info(path):
-    wb = load_planner(path)
-    ver = wb['Workings']['C205'].value if 'Workings' in wb.sheetnames else None
+    book, wb = open_book(path)
+    ver = planner_version(book)
+    if is_v9(ver):
+        return planner_info_v9(book, ver), wb
+    if wb is None:
+        fail('INPUT', f'Google Sheets reads work for v9 planners. This planner is {ver}: download it as .xlsx, or use the paste-ready export.')
     L = layout(ver)
     su = wb['Setup']
     cats = OrderedDict((g, [str(su[f'{c}{r}'].value).strip() for r in L['setup_rows'] if su[f'{c}{r}'].value
@@ -603,9 +612,15 @@ def cmd_check(a):
            'rules': len(info['rules']), 'broken_rules': broken[:10], 'money_log_rows': len(info['existing']),
            'last_date_logged': max([e['date'] for e in info['existing'] if e['date']], default=None),
            'accounts': [x for x in info['accounts'] if x['name']]}
+    if info.get('v9'):
+        out.update({'pots': info['pots'], 'loans': info['loans'], 'transfer_category': info['transfer_cat'],
+                    'balance_check_category': info['balance_cat'], 'fuliza_loan': info['fuliza_cat'],
+                    'rows_to_sort': sum(1 for e in info['existing'] if e['status'] == 'To sort')})
+        if not info['transfer_cat']:
+            out['warning'] = 'Setup has no Transfer category (e.g. "Move between my accounts"). Ask them to add one before importing.'
     if status == 'previous':
-        out['message'] = ('This planner is the previous version. Work with it as normal. At the end, mention once that a '
-                          'newer planner is available and offer to help move their numbers across. Never push it.')
+        out['message'] = ('This planner is the previous version (v7). Work with it as normal. At the end, mention once that the '
+                          'v9 planner is out, and that moving across is one step with you (references/move-to-v9.md). Never push it.')
     elif status == 'older':
         out['message'] = ('This planner is older than this skill can write to. Do not write to it. Keep coaching from what '
                           'it shows, and offer to walk them through copying their white boxes into the latest planner.')
@@ -636,6 +651,8 @@ def cmd_sort(a):
     info, _ = planner_info(a.planner)
     require_supported(info['version'])
     cats = info['categories']
+    v9 = bool(info.get('v9'))
+    tcat = info.get('transfer_cat')
     fees_cat = next((c for c in cats.get('Bills', []) + cats.get('Everyday', []) if re.search(r'(bank|m-?pesa).*(fee|charge)|(fee|charge).*(bank|m-?pesa)', c.lower())), None)
     pool = [t for t in parsed['transactions'] if not a.month or t['date'][:7] in a.month]
     tx = [t for t in pool if t['status'].lower().startswith('complet')]
@@ -666,7 +683,7 @@ def cmd_sort(a):
         except ValueError:
             sms_msgs += [l for l in raw.splitlines() if l.strip()]
     sms = sms_facts(sms_msgs)
-    sms_h = {x['receipt_h'] for x in sms if x['receipt_h']}
+    sms_h = {x['receipt_h'] for x in sms if x['receipt_h']} | set(info.get('ref_hashes') or ())
     by_sms, kept = [], []
     for t in tx:
         (by_sms if t.get('receipt_h') in sms_h else kept).append(t)
@@ -677,7 +694,8 @@ def cmd_sort(a):
     tx = kept
     # 1c. likely doubles that can't be matched by code (bank texts, statements without codes): same amount,
     #     within a day, as a Money Log row added by SMS. Not written; Claude asks the person.
-    sms_rows = [e for e in info['existing'] if e.get('added_by') == 'SMS' and e['date'] and isinstance(e['amount'], (int, float))]
+    sms_rows = [e for e in info['existing'] if e.get('added_by') == 'SMS' and e['date'] and isinstance(e['amount'], (int, float))
+                and (not v9 or e.get('category') != info.get('balance_cat'))]
     possible, kept, used = [], [], set()
     for t in tx:
         hit = next((i for i, e in enumerate(sms_rows) if i not in used and abs(float(e['amount']) - t['amt']) < 0.01
@@ -718,16 +736,19 @@ def cmd_sort(a):
                 continue
             cands = [o for o in tx if o['cat'] is None and o['dir'] == 'in' and o['account'] != t['account']
                      and abs(o['amt'] - t['amt']) < 0.01 and abs((o['dt'] - t['dt']).total_seconds()) <= 2 * 86400]
-            if cands:
+            if cands and (tcat or not v9):
                 o = min(cands, key=lambda o: abs((o['dt'] - t['dt']).total_seconds()))
-                t['cat'] = 'Transfer between my accounts'
+                t['cat'] = tcat if v9 else 'Transfer between my accounts'
                 t['why'] = 'own-account move'
                 t['note'] = f"{t['account']} to {o['account']}"
-                o['cat'] = '__drop__'
-                o['why'] = 'other side of a transfer'
+                if v9:   # v9 records both sides: out of one account, into the other
+                    o['cat'], o['why'], o['note'] = tcat, 'own-account move', f"From {t['account']}"
+                else:
+                    o['cat'] = '__drop__'
+                    o['why'] = 'other side of a transfer'
                 transfers += 1
     # 4. rules (first match wins) + built-in patterns, direction-aware
-    all_cats = set(sum(cats.values(), [])) | set(SPECIALS)
+    all_cats = set(sum(cats.values(), [])) | (set() if v9 else set(SPECIALS))
     for t in tx:
         if t['cat']:
             continue
@@ -739,9 +760,10 @@ def cmd_sort(a):
         if cat is None:
             low = text.lower()
             if re.search(r'agent|atm', low) and re.search(r'withdraw|wdl|cash', low) and t['dir'] == 'out':
-                cat = 'Cash withdrawal'
+                cat = tcat if v9 else 'Cash withdrawal'
+                t['cash_pair'] = v9
             elif re.search(r'overdraft of credit party|fuliza', low) and t['dir'] == 'in':
-                cat = 'Borrowed money'
+                cat = info.get('fuliza_cat') if v9 else 'Borrowed money'
             elif t['kind'] == 'fee' and fees_cat:
                 cat = fees_cat
             elif re.search(r'salary', low) and t['dir'] == 'in':
@@ -750,9 +772,9 @@ def cmd_sort(a):
                 cat = find_cat(cats, 'airtime')
         if cat:
             g = group_of(cat, cats)
-            if t['dir'] == 'in' and g == 'Debt':
+            if t['dir'] == 'in' and g == 'Debt' and not v9:
                 cat = 'Borrowed money'
-            elif t['dir'] == 'in' and g == 'Savings':
+            elif t['dir'] == 'in' and g == 'Savings' and not v9:
                 cat = 'From my emergency fund' if cat == info['ef_category'] else 'From my savings'
             elif t['dir'] == 'in' and g in ('Bills', 'Everyday'):
                 t['why'] = 'money back from a shop: refund?'
@@ -760,7 +782,7 @@ def cmd_sort(a):
             elif t['dir'] == 'out' and g == 'Income':
                 t['why'] = 'income category on money going out'
                 cat = None
-            elif t['dir'] == 'in' and cat in ('Cash withdrawal', 'Transfer between my accounts') and len(accounts) == 1:
+            elif t['dir'] == 'in' and cat in ('Cash withdrawal', 'Transfer between my accounts', tcat) and len(accounts) == 1:
                 t['why'] = 'money in that looks like a move: from where?'
                 cat = None
         t['cat'] = cat
@@ -781,6 +803,8 @@ def cmd_sort(a):
     ready, fee_buckets = [], defaultdict(float)
     micro = defaultdict(list)
     for t in tx:
+        if v9:
+            break   # v9 keeps every row as it happened, so each row's Balance after can be checked
         if t['cat'] not in (None, '__drop__') and t['dir'] == 'out' and group_of(t['cat'], cats) == 'Savings':
             micro[(t['cat'], t['note'], t['account'], t['dt'].strftime('%Y-%m'))].append(t)
     for (cat_, note_, acc_, ym), items in micro.items():
@@ -795,16 +819,22 @@ def cmd_sort(a):
     for t in tx:
         if t['cat'] in (None, '__drop__', '__grouped__'):
             continue
-        if fees_cat and t['cat'] == fees_cat and t['dir'] == 'out':
+        if fees_cat and t['cat'] == fees_cat and t['dir'] == 'out' and not v9:
             fee_buckets[(t['account'], t['dt'].strftime('%Y-%m'))] += t['amt']
             continue
         ready.append({'date': t['dt'].strftime('%Y-%m-%d'), 'category': t['cat'], 'amount': round(t['amt'], 2),
-                      'note': t['note'], 'added_by': 'Claude', 'account': t['account'], 'why': t['why']})
+                      'note': t['note'], 'added_by': 'Claude', 'account': t['account'], 'account_type': t['account_type'],
+                      'direction': t['dir'], 'balance': t.get('balance'), 'why': t['why']})
+        if t.get('cash_pair') and info.get('cash_account'):
+            ready.append({'date': t['dt'].strftime('%Y-%m-%d'), 'category': t['cat'], 'amount': round(t['amt'], 2),
+                          'note': f"From {t['account']}", 'added_by': 'Claude', 'account': t['account'],
+                          'account_type': t['account_type'], 'to_account': info['cash_account'], 'direction': 'in',
+                          'balance': None, 'why': 'cash withdrawal: into Cash'})
     for (acc, ym), amt in fee_buckets.items():
         y, m = map(int, ym.split('-'))
         last = (dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1)).isoformat()
         ready.append({'date': last, 'category': fees_cat, 'amount': round(amt, 2), 'note': f'{acc} fees for the month',
-                      'added_by': 'Claude', 'account': acc, 'why': 'fees grouped'})
+                      'added_by': 'Claude', 'account': acc, 'direction': 'out', 'why': 'fees grouped'})
     # 7. questions, grouped by counterparty + direction, biggest first
     groups = OrderedDict()
     for t in tx:
@@ -865,6 +895,12 @@ def cmd_sort(a):
             sug = ['Miscellaneous', 'Groceries', 'Eating out', 'Household items']
         if d == 'out':
             named = [c for c in named if group_of(c, cats) not in ('Income',) and c not in ('Borrowed money', 'From my savings', 'From my emergency fund')]
+        if v9:   # the old special names, in v9's words
+            pots_ = [p['name'] for p in info['pots']]
+            v9map = {'Transfer between my accounts': [tcat], 'Cash withdrawal': [tcat],
+                     'Borrowed money': [info.get('fuliza_cat')] + [l['name'] for l in info['loans']],
+                     'From my emergency fund': [info.get('ef_category')], 'From my savings': [p for p in pots_ if p != info.get('ef_category')]}
+            sug = [y for x in sug for y in (v9map.get(x) or [x]) if y]
         sug = list(dict.fromkeys(named + sug))
         sug = [s for s in sug if s in all_cats or s.startswith('Refund')][:4]
         questions.append({'id': f'q{len(questions) + 1}', 'who': key, 'direction': 'paid' if d == 'out' else 'received',
@@ -872,7 +908,8 @@ def cmd_sort(a):
                           'big': bool(big and total >= big), 'suggested': sug,
                           'merged': bool(g.get('merged')),
                           'items': [{'date': x['dt'].strftime('%Y-%m-%d'), 'amount': x['amt'], 'note': x['note'],
-                                     'account': x['account']} for x in sorted(g['items'], key=lambda x: -x['amt'])],
+                                     'account': x['account'], 'account_type': x['account_type'], 'balance': x.get('balance')}
+                                    for x in sorted(g['items'], key=lambda x: -x['amt'])],
                           'offer_rule': (key if key != 'UNKNOWN' else None)})
     questions.sort(key=lambda q: (-q['big'], -q['total']))
     for i, q in enumerate(questions):
@@ -920,8 +957,9 @@ def cmd_sort(a):
             key, start = f'{first.year}-01', True
         else:
             key, start = f'{first.year}-{first.month - 1:02d}', False
-        if start or (acc, typ, key) not in bal:
-            balances.append({'account': acc, 'type': typ, 'month': key, 'closing': opening, 'opening': True, 'start_of_year': start})
+        if start or (acc, typ, key) not in bal or v9:
+            balances.append({'account': acc, 'type': typ, 'month': key, 'closing': opening, 'opening': True, 'start_of_year': start,
+                             'opening_date': first.strftime('%Y-%m-%d')})
     outside = [r for r in ready if info['year'] and int(r['date'][:4]) != int(info['year'])]
     ready.sort(key=lambda r: (r['date'], r['category']))
     res = {'ok': True, 'planner_year': info['year'], 'months': sorted({t['dt'].strftime('%Y-%m') for t in tx}),
@@ -933,8 +971,12 @@ def cmd_sort(a):
                        'sms_not_on_statement': len(sms_missing),
                        'ready_rows': len(ready), 'already_on_money_log': len(already), 'questions': len(questions),
                        'ask_now': len(triage['ask_now']), 'ask_later': triage['later'],
-                       'outside_planner_year': len(outside), 'money_in': round(sum(r['amount'] for r in ready if group_of(r['category'], cats) == 'Income'), 2),
-                       'money_out': round(sum(r['amount'] for r in ready if group_of(r['category'], cats) in ('Bills', 'Everyday', 'Savings', 'Debt')), 2)}}
+                       'outside_planner_year': len(outside),
+                       'money_in': round(sum(r['amount'] for r in ready if group_of(r['category'], cats) == 'Income'
+                                             and r.get('direction', 'in') == 'in'), 2),
+                       'money_out': round(sum(r['amount'] for r in ready if group_of(r['category'], cats) in ('Bills', 'Everyday', 'Savings', 'Debt')
+                                              and r.get('direction', 'out') == 'out'), 2),
+                       'planner_version': info['version']}}
     with open(a.out, 'w') as fh:
         json.dump(res, fh, indent=1, ensure_ascii=False)
     print(json.dumps(res['summary'], ensure_ascii=False))
@@ -953,7 +995,7 @@ def apply_answers(sorted_, answers):
         cat = ans.get('category') or 'Miscellaneous'
         if cat.startswith('Refund'):
             continue
-        if cats and q['direction'] == 'received':
+        if cats and q['direction'] == 'received' and not answers.get('_v9'):
             g = group_of(cat, cats)
             if g == 'Debt':
                 cat = 'Borrowed money'
@@ -962,11 +1004,12 @@ def apply_answers(sorted_, answers):
         splits = ans.get('split', [])
         for it in q['items']:
             c_ = next((sp['category'] for sp in splits if sp['note_contains'].upper() in it['note'].upper()), cat)
-            if cats and q['direction'] == 'received':
+            if cats and q['direction'] == 'received' and not answers.get('_v9'):
                 g_ = group_of(c_, cats)
                 c_ = 'Borrowed money' if g_ == 'Debt' else ('From my emergency fund' if c_ == answers.get('_ef') else 'From my savings') if g_ == 'Savings' else c_
             rows.append({'date': it['date'], 'category': c_, 'amount': it['amount'], 'note': it['note'], 'added_by': 'Me',
-                         'account': it['account']})
+                         'account': it['account'], 'account_type': it.get('account_type'), 'balance': it.get('balance'),
+                         'direction': 'in' if q['direction'] == 'received' else 'out'})
         for sp in splits:
             if sp.get('always'):
                 rules.append({'keyword': sp['note_contains'].upper(), 'category': sp['category'], 'note': 'Added from my answer'})
@@ -983,8 +1026,22 @@ def cmd_write(a):
     answers = json.load(open(a.answers)) if a.answers else {}
     info, wb = planner_info(a.planner)
     require_supported(info['version'], nothing_written=True)
-    answers['_cats'], answers['_ef'] = info['categories'], info['ef_category']
+    answers['_cats'], answers['_ef'], answers['_v9'] = info['categories'], info['ef_category'], bool(info.get('v9'))
     rows, rules = apply_answers(sorted_, answers)
+    if info.get('v9'):
+        if os.path.abspath(a.out) == os.path.abspath(a.planner) and not a.in_place:
+            fail('OVERWRITE', 'Refusing to overwrite the planner. Pass --in-place if the person agreed.')
+        book, _ = open_book(a.planner) if wb is None else (Book(wb), wb)
+        patch = Patch()
+        res = write_v9(info, book, rows, rules, sorted_, answers, patch)
+        if wb is not None:
+            patch.apply(wb)
+            wb.save(a.out)
+        else:
+            json.dump({'writes': patch.writes(), 'value_input_option': 'USER_ENTERED'}, open(a.out, 'w'), indent=1,
+                      ensure_ascii=False, default=str)
+        print(json.dumps(dict(res, ok=True, saved=a.out), ensure_ascii=False, default=str))
+        return
     year = int(info['year']) if info['year'] else None
     skipped = [r for r in rows if year and int(r['date'][:4]) != year]
     rows = [r for r in rows if not (year and int(r['date'][:4]) != year)]
@@ -1054,7 +1111,12 @@ def cmd_write(a):
 def cmd_export(a):
     sorted_ = json.load(open(a.sorted))
     answers = json.load(open(a.answers)) if a.answers else {}
+    if getattr(a, 'planner', None):
+        info, _ = planner_info(a.planner)
+        answers['_cats'], answers['_ef'], answers['_v9'] = info['categories'], info['ef_category'], bool(info.get('v9'))
     rows, rules = apply_answers(sorted_, answers)
+    if answers.get('_v9') or str(sorted_.get('summary', {}).get('planner_version', '')).endswith('v9'):
+        return export_v9(rows, rules, sorted_)
     print('=== Money Log: paste into the first empty row, column B (Date | Category | Amount | Note | Added by) ===')
     for r in rows:
         d = dt.datetime.strptime(r['date'], '%Y-%m-%d').strftime('%d/%m/%Y')
@@ -1080,6 +1142,747 @@ def cmd_log(a):
             w.writerow(['month', 'mode', 'rows_auto', 'questions', 'ladder_step', 'stuck_on'])
         w.writerow([dt.date.today().strftime('%Y-%m'), a.mode, a.rows_auto or '', a.questions or '', a.step or '', a.stuck or ''])
     print(json.dumps({'ok': True, 'log': path}))
+
+
+# ============================================================================= v9 planner (Dec 2026)
+# v9 is a new layout: Home, Setup, My Plan, Money In & Out, My Big Picture, SMS Inbox and a hidden Workings tab.
+# Money In & Out has its own Money in / Money out columns and an Account on every row, so there are no special
+# categories: a Fuliza draw is a Money In row on the Fuliza loan, a withdrawal from a pot is a Money In row on the pot,
+# and a move between your own accounts is two rows (out of one account, into the other) on the Transfer category.
+# Setup's lists are read by NAMED RANGE, so they keep working when someone inserts rows.
+# A v9 planner can be read from an .xlsx file or from Google Sheets reads (a JSON file, see references/tracker-map.md).
+
+V9_MONEY, V9_INBOX = 'Money In & Out', 'SMS Inbox'
+V9_MONEY_FIRST = 6          # header on row 5; columns B..L = Date, Money in, Money out, Account, Category,
+                            # Group (formula: never write), Note / who, Balance after, Reference, Source, Status
+V9_INBOX_FIRST = 6          # B..F = Received, From, Message, Reference, Status (To sort / Moved / Ignored)
+V9_NAMED = {                # where the named ranges sit in the Dec 2026 master, used when a name is missing
+    'SetupYear': ('Setup', 8, 3, 8, 3), 'SetupAccounts': ('Setup', 16, 2, 25, 5),
+    'SetupCategories': ('Setup', 31, 2, 70, 6), 'SetupPots': ('Setup', 76, 2, 90, 10),
+    'SetupLoans': ('Setup', 96, 2, 110, 8), 'PlanGrid': ('My Plan', 8, 2, 77, 15),
+}
+V9_SOURCE = 'Statement'     # Source column choices: SMS, Statement, Me
+V9_POT_TYPES = ['Emergency fund', 'SACCO', 'Money market fund', 'Chama', 'Shares', 'T-bills & bonds', 'Land / property',
+                'Pension', 'Other savings']
+V9_LOAN_TYPES = ['Overdraft (Fuliza)', 'Mobile loan', 'Bank loan', 'SACCO loan', 'HELB', 'Credit card', 'Car or home loan',
+                 'Family & friends', 'Other loan']
+V9_ACCOUNT_TYPES = {'M-Pesa': 'Mobile money', 'Bank': 'Bank', 'Cash': 'Cash'}
+
+
+def is_v9(ver):
+    m = re.fullmatch(r'FNSOKO-PLANNER-v(\d+)', str(ver or '').strip())
+    return bool(m and int(m.group(1)) >= 9)
+
+
+def _col(s):
+    n = 0
+    for ch in s.upper():
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def _colname(n):
+    s = ''
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _ref_box(ref):
+    m = re.fullmatch(r'([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?', ref.replace('$', '').strip().upper())
+    if not m:
+        return None
+    return int(m.group(2)), _col(m.group(1)), int(m.group(4) or m.group(2)), _col(m.group(3) or m.group(1))
+
+
+def _s(v):
+    return str(v).strip() if v not in (None, '') else ''
+
+
+class Book:
+    """A planner from an .xlsx file (openpyxl) or from Google Sheets reads.
+
+    Reads file (JSON): {"Setup": [[row 1 from column A], [row 2], ...], "Money In & Out": [...], ...,
+                        "_named": {"SetupCategories": "Setup!B31:F70", ...}}
+    Each tab is read from A1, exactly as the Google Sheets connector returns it (formatted text is fine)."""
+
+    def __init__(self, wb=None, reads=None):
+        self.wb, self.reads = wb, reads
+
+    @property
+    def sheetnames(self):
+        return list(self.wb.sheetnames) if self.wb is not None else [k for k in self.reads if not k.startswith('_')]
+
+    def get(self, sheet, row, col):
+        if self.wb is not None:
+            return self.wb[sheet].cell(row=row, column=col).value
+        rows = self.reads.get(sheet) or []
+        if 0 < row <= len(rows) and 0 < col <= len(rows[row - 1] or []):
+            v = rows[row - 1][col - 1]
+            return None if v == '' else v
+        return None
+
+    def max_row(self, sheet):
+        if sheet not in self.sheetnames:
+            return 0
+        return self.wb[sheet].max_row if self.wb is not None else len(self.reads.get(sheet) or [])
+
+    def named(self, name):
+        if self.wb is not None:
+            try:
+                dn = self.wb.defined_names.get(name)
+            except AttributeError:
+                dn = None
+            if dn is not None:
+                for sheet, ref in dn.destinations:
+                    box = _ref_box(ref)
+                    if box:
+                        return (sheet,) + box
+            return None
+        ref = (self.reads.get('_named') or {}).get(name)
+        if not ref:
+            return None
+        sheet, _, r = str(ref).rpartition('!')
+        box = _ref_box(r)
+        return (sheet.strip("'"),) + box if box else None
+
+
+def open_book(path, data_only=False):
+    if str(path).lower().endswith('.json'):
+        return Book(reads=json.load(open(path))), None
+    wb = load_planner(path, data_only=data_only)
+    return Book(wb), wb
+
+
+def planner_version(book):
+    """The planner's version: Workings!C205 on v5-v7 (FNSOKO-PLANNER-v7), Workings!C3 on v9 ("v9 (Dec 2026)")."""
+    if 'Workings' not in book.sheetnames:
+        return None
+    v = book.get('Workings', 205, 3)
+    if v and str(v).strip().startswith('FNSOKO-PLANNER-'):
+        return str(v).strip()
+    m = re.match(r'(?:FNSOKO-PLANNER-)?v(\d+)\b', _s(book.get('Workings', 3, 3)))
+    if m and V9_MONEY in book.sheetnames:
+        return f'FNSOKO-PLANNER-v{m.group(1)}'
+    return _s(v) or None
+
+
+def v9_box(book, name):
+    return book.named(name) or V9_NAMED[name]
+
+
+def planner_info_v9(book, ver):
+    s, r1, c1, _, _ = v9_box(book, 'SetupYear')
+    year = to_amount(book.get(s, r1, c1))
+    year = int(year) if year else None
+    cats = OrderedDict((g, []) for g in ('Income', 'Bills', 'Everyday', 'Savings', 'Debt', 'Transfer'))
+    needs, due, words_cells, rules = {}, {}, {}, []
+    s, r1, c1, r2, _ = v9_box(book, 'SetupCategories')
+    for r in range(r1, r2 + 1):
+        name, grp = _s(book.get(s, r, c1)), _s(book.get(s, r, c1 + 1))
+        if not name:
+            continue
+        cats.setdefault(grp if grp in cats else 'Everyday', []).append(name)
+        nw = _s(book.get(s, r, c1 + 2))
+        if nw in ('Need', 'Want'):
+            needs[name] = nw
+        d = to_amount(book.get(s, r, c1 + 3))
+        if d and 1 <= d <= 31:
+            due[name] = int(d)
+        words_cells[name] = (s, r, c1 + 4)
+    pots = []
+    s, r1, c1, r2, _ = v9_box(book, 'SetupPots')
+    for r in range(r1, r2 + 1):
+        name = _s(book.get(s, r, c1))
+        if not name:
+            continue
+        cats['Savings'].append(name)
+        words_cells[name] = (s, r, c1 + 7)
+        by = to_date(book.get(s, r, c1 + 4))
+        pots.append({'row': r, 'name': name, 'type': _s(book.get(s, r, c1 + 1)), 'start': to_amount(book.get(s, r, c1 + 2)),
+                     'target': to_amount(book.get(s, r, c1 + 3)), 'by': by.strftime('%Y-%m-%d') if by else None,
+                     'value_now': to_amount(book.get(s, r, c1 + 5))})
+    loans = []
+    s, r1, c1, r2, _ = v9_box(book, 'SetupLoans')
+    for r in range(r1, r2 + 1):
+        name = _s(book.get(s, r, c1))
+        if not name:
+            continue
+        cats['Debt'].append(name)
+        words_cells[name] = (s, r, c1 + 6)
+        loans.append({'row': r, 'name': name, 'type': _s(book.get(s, r, c1 + 1)), 'owed_start': to_amount(book.get(s, r, c1 + 2)),
+                      'rate': _rate(book.get(s, r, c1 + 3)), 'lender_says': to_amount(book.get(s, r, c1 + 4)),
+                      'words': _s(book.get(s, r, c1 + 6))})
+    for name, (s, r, c) in words_cells.items():
+        for w in _s(book.get(s, r, c)).split(','):
+            if w.strip():
+                rules.append({'keyword': w.strip().upper(), 'category': name})
+    rules.sort(key=lambda x: -len(x['keyword']))   # as the planner's own sorter: "MARY ACHIENG" before "MARY"
+    accounts = []
+    s, r1, c1, r2, _ = v9_box(book, 'SetupAccounts')
+    for r in range(r1, r2 + 1):
+        st = to_date(book.get(s, r, c1 + 3))
+        accounts.append({'row': r, 'name': _s(book.get(s, r, c1)), 'type': _s(book.get(s, r, c1 + 1)),
+                         'balance': to_amount(book.get(s, r, c1 + 2)), 'start': st.strftime('%Y-%m-%d') if st else None})
+    existing, last, ref_h = [], V9_MONEY_FIRST - 1, set()
+    for r in range(V9_MONEY_FIRST, book.max_row(V9_MONEY) + 1):
+        v = [book.get(V9_MONEY, r, c) for c in range(2, 13)]
+        if not any(x not in (None, '') for i, x in enumerate(v) if i != 5):
+            continue
+        last = r
+        d, inn, out = to_date(v[0]), to_amount(v[1]), to_amount(v[2])
+        existing.append({'date': d.strftime('%Y-%m-%d') if d else None, 'category': _s(v[4]), 'amount': inn or out,
+                         'direction': 'in' if inn else 'out', 'account': _s(v[3]), 'note': _s(v[6]),
+                         'added_by': _s(v[9]), 'status': _s(v[10])})
+        h = receipt_hash(v[8])
+        if h:
+            ref_h.add(h)
+    sms = []
+    for r in range(V9_INBOX_FIRST, book.max_row(V9_INBOX) + 1):
+        msg, st = book.get(V9_INBOX, r, 4), _s(book.get(V9_INBOX, r, 6))
+        if msg and st == 'Moved':
+            sms.append(str(msg))
+    transfer = [c for c in cats['Transfer'] if 'balance' not in c.lower()]
+    fuliza = next((l['name'] for l in loans if re.search(r'fuliza|overdraft', ' '.join([l['name'], l['type'], l['words']]), re.I)), None)
+    ef = next((p['name'] for p in pots if 'emergency' in p['type'].lower()), None) or \
+        next((p['name'] for p in pots if 'emergency' in p['name'].lower()), None)
+    cash = next((a['name'] for a in accounts if a['name'] and (a['type'].lower() == 'cash' or a['name'].lower() == 'cash')), None)
+    return {'version': ver, 'v9': True, 'year': year, 'currency': book.get('Setup', 7, 3), 'categories': cats,
+            'specials': [], 'rules': rules, 'ef_category': ef, 'goals': [p['name'] for p in pots if p['target']],
+            'existing': existing, 'last_row': last, 'accounts': accounts, 'sms': sms, 'ref_hashes': ref_h,
+            'log_last': 10 ** 7, 'needs': needs, 'due': due, 'pots': pots, 'loans': loans, 'words_cells': words_cells,
+            'transfer_cat': transfer[0] if transfer else None,
+            'balance_cat': next((c for c in cats['Transfer'] if 'balance' in c.lower()), None),
+            'fuliza_cat': fuliza, 'cash_account': cash}
+
+
+# ----------------------------------------------------------------------------- v9: writing (xlsx or Google Sheets writes)
+class Patch:
+    """Cell changes, applied to an .xlsx or turned into Google Sheets writes (range + values, USER_ENTERED)."""
+
+    def __init__(self):
+        self.cells = OrderedDict()
+
+    def set(self, sheet, row, col, value):
+        self.cells[(sheet, row, col)] = value
+
+    def apply(self, wb):
+        for (sheet, row, col), v in self.cells.items():
+            if isinstance(v, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', v):
+                v = dt.datetime.strptime(v, '%Y-%m-%d')
+            wb[sheet].cell(row=row, column=col).value = v
+
+    def writes(self):
+        """Contiguous blocks: [{"range": "'Money In & Out'!B12:F40", "values": [[...], ...]}]."""
+        by_row = defaultdict(dict)
+        for (sheet, row, col), v in self.cells.items():
+            by_row[(sheet, row)][col] = '' if v is None else v
+        runs = []
+        for (sheet, row), cols in sorted(by_row.items()):
+            cs = sorted(cols)
+            start = prev = cs[0]
+            for c in cs[1:] + [None]:
+                if c is not None and c == prev + 1:
+                    prev = c
+                    continue
+                runs.append((sheet, start, prev, row, [cols[x] for x in range(start, prev + 1)]))
+                if c is not None:
+                    start = prev = c
+        blocks = []
+        for sheet, c1, c2, row, vals in sorted(runs, key=lambda x: (x[0], x[1], x[2], x[3])):
+            b = blocks[-1] if blocks else None
+            if b and b['sheet'] == sheet and b['c1'] == c1 and b['c2'] == c2 and b['r2'] == row - 1:
+                b['r2'] = row
+                b['values'].append(vals)
+            else:
+                blocks.append({'sheet': sheet, 'c1': c1, 'c2': c2, 'r1': row, 'r2': row, 'values': [vals]})
+        return [{'range': f"'{b['sheet']}'!{_colname(b['c1'])}{b['r1']}:{_colname(b['c2'])}{b['r2']}", 'values': b['values']}
+                for b in blocks]
+
+
+def _v9_account_for(info, name, typ, amap, patch, free_rows, added):
+    """The Setup account a statement account belongs to; adds it to Setup when there is none."""
+    accts = [a for a in info['accounts'] if a['name']] + added
+    target = amap.get(name)
+    if target:
+        hit = next((a for a in accts if norm(a['name']) == norm(target)), None)
+        if hit:
+            return hit
+        name = target
+    hit = next((a for a in accts if norm(a['name']) == norm(name)), None)
+    if hit:
+        return hit
+    if typ == 'M-Pesa':
+        cands = [a for a in accts if 'mpesa' in norm(a['name']) or a['type'].lower() == 'mobile money']
+    elif typ == 'Bank':
+        words = [w for w in re.findall(r'[A-Z0-9&]{3,}', str(name).upper()) if w not in ('BANK', 'ACCOUNT', 'KENYA', 'LTD', 'PLC')]
+        banks = [a for a in accts if a['type'].lower() == 'bank']
+        cands = [a for a in banks if any(w in a['name'].upper() for w in words)] or (banks if len(banks) == 1 else [])
+    else:
+        cands = []
+    if len(cands) == 1:
+        return cands[0]
+    if not free_rows:
+        return {'name': name, 'type': V9_ACCOUNT_TYPES.get(typ, 'Bank'), 'row': None, 'balance': None, 'start': None, 'new': True}
+    s, r, c1 = free_rows.pop(0)
+    acc = {'name': name, 'type': V9_ACCOUNT_TYPES.get(typ, 'Bank'), 'row': r, 'balance': None, 'start': None, 'new': True}
+    patch.set(s, r, c1, acc['name'])
+    patch.set(s, r, c1 + 1, acc['type'])
+    added.append(acc)
+    return acc
+
+
+def write_v9(info, book, rows, rules, sorted_, answers, patch):
+    """Money In & Out rows, words to match on Setup, new accounts and opening balances. Returns a summary."""
+    year = info['year']
+    amap = answers.get('account_map', {})
+    s, r1, c1, r2, _ = v9_box(book, 'SetupAccounts')
+    free_rows = [(s, a['row'], c1) for a in info['accounts'] if not a['name']]
+    added = []
+    all_cats = set(sum(info['categories'].values(), []))
+    skipped = [r for r in rows if year and int(r['date'][:4]) != year]
+    rows = [r for r in rows if not (year and int(r['date'][:4]) != year)]
+    acct_of = {}
+    r = info['last_row'] + 1
+    to_sort = 0
+    for row in rows:
+        key = (row.get('account'), row.get('account_type'))
+        if key not in acct_of:
+            acct_of[key] = _v9_account_for(info, row.get('account') or '', row.get('account_type'), amap, patch, free_rows, added)
+        acc = row.get('to_account') or acct_of[key]['name']
+        cat = row['category'] if row['category'] in all_cats else ''
+        status = 'Done' if cat and acc else 'To sort'
+        to_sort += status == 'To sort'
+        inn = row['amount'] if row.get('direction') == 'in' else None
+        out = row['amount'] if row.get('direction') != 'in' else None
+        for col, v in ((2, row['date']), (3, inn), (4, out), (5, acc), (6, cat), (8, row.get('note') or ''),
+                       (9, row.get('balance')), (10, ''), (11, V9_SOURCE), (12, status)):
+            patch.set(V9_MONEY, r, col, v)
+        r += 1
+    # words to match: added to the category, pot or loan the person chose
+    new_words = 0
+    for ru in rules:
+        cell = info['words_cells'].get(ru['category'])
+        if not cell:
+            continue
+        have = patch.cells.get(cell, book.get(*cell))
+        words = [w.strip() for w in _s(have).split(',') if w.strip()]
+        if ru['keyword'] in [w.upper() for w in words]:
+            continue
+        patch.set(*cell, ', '.join(words + [ru['keyword']]))
+        new_words += 1
+    # opening balances: only into empty Setup boxes; a typed balance that differs is shown, never changed
+    conflicts, opened = [], 0
+    for b in sorted_.get('balances', []):
+        if not b.get('opening') or not b.get('opening_date'):
+            continue
+        acc = acct_of.get((b['account'], b['type'])) or _v9_account_for(info, b['account'], b['type'], amap, patch, free_rows, added)
+        if not acc.get('row'):
+            continue
+        if acc.get('balance') is None and not acc.get('start'):
+            patch.set(s, acc['row'], c1 + 2, b['closing'])
+            patch.set(s, acc['row'], c1 + 3, b['opening_date'])
+            acc['balance'], acc['start'] = b['closing'], b['opening_date']
+            opened += 1
+        elif acc.get('start') == b['opening_date'] and acc.get('balance') is not None and abs(acc['balance'] - b['closing']) >= 1:
+            conflicts.append({'account': acc['name'], 'typed': acc['balance'], 'statement': b['closing'], 'date': b['opening_date']})
+    return {'rows_written': len(rows), 'rows_to_sort': to_sort, 'rows_outside_year': len(skipped), 'new_words': new_words,
+            'accounts_added': [a['name'] for a in added], 'start_balances_filled': opened, 'balance_conflicts': conflicts,
+            'accounts_not_added': sorted({a['name'] for a in acct_of.values() if a.get('new') and not a.get('row')})}
+
+
+def export_v9(rows, rules, sorted_):
+    print('=== Money In & Out, part 1: paste at column B of the first empty row (Date | Money in | Money out | Account | Category) ===')
+    for r in rows:
+        d = dt.datetime.strptime(r['date'], '%Y-%m-%d').strftime('%d/%m/%Y')
+        amt = f"{r['amount']:.2f}".rstrip('0').rstrip('.')
+        print('\t'.join([d, amt if r.get('direction') == 'in' else '', '' if r.get('direction') == 'in' else amt,
+                         r.get('to_account') or r.get('account') or '', r['category']]))
+    print('\n=== Money In & Out, part 2: paste at column H of the same rows (Note | Balance after | Reference | Source | Status). '
+          'Never paste into column G (Group): it fills itself ===')
+    for r in rows:
+        bal = '' if r.get('balance') is None else f"{r['balance']:.2f}".rstrip('0').rstrip('.')
+        print('\t'.join([r.get('note') or '', bal, '', V9_SOURCE, 'Done']))
+    if rules:
+        print('\n=== Setup, "Words to match in SMS": add these words to the category, pot or loan named ===')
+        for ru in rules:
+            print(f"{ru['category']}: {ru['keyword']}")
+    opening = [b for b in sorted_.get('balances', []) if b.get('opening') and b.get('opening_date')]
+    if opening:
+        print('\n=== Setup, My accounts: only if "Balance on start date" is empty (Balance | Start date) ===')
+        for b in opening:
+            print(f"{b['account']}: {b['closing']:,.2f} | {b['opening_date']}")
+
+
+# ----------------------------------------------------------------------------- v9: insights
+def _wk_label(book, label, col=3, rows=800):
+    for r in range(1, min(book.max_row('Workings'), rows) + 1):
+        if _s(book.get('Workings', r, 2)) == label:
+            return book.get('Workings', r, col)
+    return None
+
+
+def _wk_row(book, label, rows=800):
+    for r in range(1, min(book.max_row('Workings'), rows) + 1):
+        if _s(book.get('Workings', r, 2)) == label:
+            return r
+    return None
+
+
+def v9_log(existing, cats, ef):
+    """Money In & Out rows as insight rows: transfers and balance checks left out; money back out of a pot or a
+    loan drawn shown the way the insights expect (From my savings / Borrowed money)."""
+    grp = {c: g for g, lst in cats.items() for c in lst}
+    log = []
+    for e in existing:
+        cat, g = e.get('category'), grp.get(e.get('category'))
+        amt = to_amount(e.get('amount'))
+        if not (e.get('date') and cat and amt) or g in (None, 'Transfer'):
+            continue
+        if e.get('direction') == 'in':
+            if g == 'Debt':
+                cat = 'Borrowed money'
+            elif g == 'Savings':
+                cat = 'From my emergency fund' if cat == ef else 'From my savings'
+            elif g != 'Income':
+                continue   # money back from a shop: a refund, not income
+        elif g == 'Income':
+            continue
+        log.append({'date': e['date'], 'category': cat, 'amount': abs(amt), 'note': e.get('note') or ''})
+    return log
+
+
+def _v9_plan(book, cats):
+    s, r1, c1, r2, _ = v9_box(book, 'PlanGrid')
+    allc = set(sum(cats.values(), []))
+    budget = {}
+    for r in range(r1, r2 + 1):
+        n = _s(book.get(s, r, c1))
+        if n not in allc:
+            continue
+        months = {}
+        for i in range(1, 13):
+            v = to_amount(book.get(s, r, c1 + 1 + i))
+            if v is not None:
+                months[str(i)] = v
+        budget[n] = {'usual': to_amount(book.get(s, r, c1 + 1)) or 0, 'months': months}
+    return budget
+
+
+def insight_data_v9(book, info):
+    cats = OrderedDict((g, l) for g, l in info['categories'].items() if g != 'Transfer')
+    budget = _v9_plan(book, info['categories'])
+    flows = defaultdict(float)   # money into (+) and out of (-) each pot or loan, from Money In & Out
+    for e in info['existing']:
+        a = to_amount(e.get('amount')) or 0
+        flows[e['category']] += a if e['direction'] == 'out' else -a
+    goals = []
+    for p in info['pots']:
+        if p['target']:
+            saved = p['value_now'] if p['value_now'] is not None else (p['start'] or 0) + flows.get(p['name'], 0)
+            goals.append({'name': p['name'], 'target': p['target'], 'saved': saved, 'date': p['by']})
+    loans = []
+    for l in info['loans']:
+        owe = l['lender_says'] if l['lender_says'] is not None else (l['owed_start'] or 0) - flows.get(l['name'], 0)
+        if owe and owe > 0:
+            loans.append({'name': l['name'], 'owe': owe, 'rate': l['rate'], 'per': 'year',
+                          'payment': (budget.get(l['name']) or {}).get('usual', 0)})
+    bills_due = [{'name': c, 'amount': (budget.get(c) or {}).get('usual', 0), 'day': d} for c, d in info['due'].items()
+                 if c in cats.get('Bills', []) + cats.get('Everyday', []) and (budget.get(c) or {}).get('usual')]
+    income_expected = [{'name': c, 'amount': (budget.get(c) or {}).get('usual', 0), 'kind': ''} for c in cats.get('Income', [])
+                       if (budget.get(c) or {}).get('usual')]
+    essentials = to_amount(_wk_label(book, 'Must-pay a month')) or 0
+    months = to_amount(_wk_label(book, 'EF target months')) or 0
+    ef = {'essentials': essentials, 'target': essentials * months, 'balance': to_amount(_wk_label(book, 'Emergency fund now')) or 0,
+          'category': info['ef_category']}
+    month_status, not_logged = {}, {}
+    top = _wk_row(book, 'Does each month add up? (by account)')
+    if top:
+        r = next((x for x in range(top + 1, top + 25) if _s(book.get('Workings', x, 2)) == 'Month'), None)
+        if r:
+            for i in range(1, 13):
+                st = _s(book.get('Workings', r, 3 + i))
+                if st:
+                    month_status[str(i)] = st
+                if st.lower().startswith('adds up'):
+                    not_logged[str(i)] = 0
+    step = to_amount(_wk_label(book, 'Current step'))
+    fs = _wk_label(book, 'Future aim for now')
+    return {'version': info['version'], 'year': info['year'], 'currency': info['currency'], 'categories': cats,
+            'needs': info['needs'], 'fees_category': next((c for c in sum(cats.values(), []) if 'fee' in c.lower()), None),
+            'log': v9_log(info['existing'], info['categories'], info['ef_category']), 'budget': budget,
+            'income_expected': income_expected, 'bills_due': bills_due, 'emergency_fund': ef, 'goals': goals, 'loans': loans,
+            'month_end_balances': {}, 'not_logged': not_logged, 'month_status': month_status,
+            'ladder_step': int(step) if step else None, 'expensive_from': 0.2,
+            'future_step': _rate(fs) if fs not in (None, '') else None}
+
+
+# ----------------------------------------------------------------------------- moving a v7 (or v6) planner into v9
+def _guess(name, options, table):
+    low = str(name).lower()
+    for pat, val in table:
+        if re.search(pat, low):
+            return val
+    return options[-1]
+
+
+POT_GUESS = [(r'emergenc', 'Emergency fund'), (r'sacco', 'SACCO'), (r'mmf|money market', 'Money market fund'), (r'chama', 'Chama'),
+             (r'share|stock|nse', 'Shares'), (r't-?bill|bond', 'T-bills & bonds'), (r'land|plot|house|property', 'Land / property'),
+             (r'pension|retire', 'Pension')]
+LOAN_GUESS = [(r'fuliza|overdraft', 'Overdraft (Fuliza)'), (r'helb', 'HELB'), (r'tala|branch|zash|okash|mobile|m-?shwari|kcb m', 'Mobile loan'),
+              (r'sacco', 'SACCO loan'), (r'credit card|card', 'Credit card'), (r'car|mortgage|home', 'Car or home loan'),
+              (r'family|friend', 'Family & friends'), (r'bank', 'Bank loan')]
+
+
+def read_old_planner(book):
+    """Everything a v7 (or v6) planner holds that the v9 planner has a place for."""
+    ver = planner_version(book)
+    if ver not in ('FNSOKO-PLANNER-v7', 'FNSOKO-PLANNER-v6'):
+        fail('VERSION', f'The old planner is {ver or "not a Fnsoko planner"}. Moving across works from a v7 or v6 planner.')
+    L = layout(ver)
+    g = lambda sh, ref: book.get(sh, *_ref_box(ref)[:2])
+    cats = OrderedDict((grp, [_s(g('Setup', f'{c}{r}')) for r in L['setup_rows'] if _s(g('Setup', f'{c}{r}'))])
+                       for grp, c in L['setup_cols'].items())
+    needs = {}
+    for r, nc, tc in L['needwant']:
+        n = _s(g('Setup', f'{nc}{r}'))
+        if n:
+            needs[n] = 'Want' if _s(g('Setup', f'{tc}{r}')).lower().startswith('want') else 'Need'
+    rules = defaultdict(list)
+    for r in range(12, 312):
+        k, c = _s(g('My Rules', f'B{r}')), _s(g('My Rules', f'C{r}'))
+        if k and c:
+            rules[c].append(k.upper())
+    log = []
+    for r in range(10, min(L['log_last'], book.max_row('Money Log')) + 1):
+        d, c, a = to_date(g('Money Log', f'B{r}')), _s(g('Money Log', f'C{r}')), to_amount(g('Money Log', f'D{r}'))
+        if d and c and a:
+            log.append({'date': d.strftime('%Y-%m-%d'), 'category': c, 'amount': abs(a), 'note': _s(g('Money Log', f'E{r}')),
+                        'added_by': _s(g('Money Log', f'F{r}'))})
+    budget = {}
+    for top in L['budget_tops']:
+        for r in range(top, top + L['budget_size']):
+            n = _s(g('My Budget', f'B{r}'))
+            if not n or n.startswith('⚠️'):
+                continue
+            budget[n] = {'usual': to_amount(g('My Budget', f'C{r}')),
+                         'months': {i: to_amount(g('My Budget', f'{col}{r}')) for i, col in enumerate('DEFGHIJKLMNO', start=1)
+                                    if to_amount(g('My Budget', f'{col}{r}')) is not None}}
+    accounts = []
+    for r in range(16, 24):
+        n = _s(g('Month-End Check', f'B{r}'))
+        if n:
+            accounts.append({'name': n, 'type': _s(g('Month-End Check', f'C{r}')), 'start': to_amount(g('Month-End Check', f'D{r}'))})
+    due = {}
+    for r in L['profile_mustpay']:
+        n, d = _s(g('My Money Profile', f'B{r}')), to_amount(g('My Money Profile', f'D{r}'))
+        if n and d and 1 <= d <= 31:
+            due[n] = int(d)
+    sav_rows = range(157, 169) if ver.endswith('v7') else range(92, 104)
+    ef_row = 156 if ver.endswith('v7') else 91
+    saved = {}
+    for r in list(sav_rows):
+        n = _s(g('My Money Profile', f'B{r}'))
+        if n:
+            by = to_date(g('My Money Profile', f'E{r}'))
+            saved[n] = {'have': to_amount(g('My Money Profile', f'C{r}')), 'target': to_amount(g('My Money Profile', f'D{r}')),
+                        'by': by.strftime('%Y-%m-%d') if by else None}
+    ef_cat = _s(g('My Emergency Fund', 'H11')) or 'Emergency fund'
+    saved.setdefault(ef_cat, {'have': to_amount(g('My Money Profile', f'C{ef_row}')), 'target': None, 'by': None})
+    loans = {}
+    for r in range(17, 25):
+        n = _s(g('My Loans', f'C{r}'))
+        if n:
+            rate = _rate(g('My Loans', f'G{r}'))
+            if 'month' in _s(g('My Loans', f'H{r}')).lower():
+                rate *= 12
+            loans[n] = {'owe': to_amount(g('My Loans', f'F{r}')), 'rate': rate}
+    yr = to_amount(g('Setup', 'C6'))
+    return {'version': ver, 'year': int(yr) if yr else None, 'currency': _s(g('Setup', 'C7')), 'categories': cats,
+            'needs': needs, 'rules': rules, 'log': log, 'budget': budget, 'accounts': accounts, 'due': due,
+            'saved': saved, 'ef_category': ef_cat, 'loans': loans}
+
+
+def _plan_sections(book):
+    """My Plan's five lists (Income, Bills, Everyday, Savings, Loans): the rows under each 'Category | Usual month' header."""
+    s, r1, c1, r2, _ = v9_box(book, 'PlanGrid')
+    secs, r = [], 1
+    last = max(r2, book.max_row(s))
+    while r <= last:
+        if _s(book.get(s, r, c1)) == 'Category' and _s(book.get(s, r, c1 + 1)) == 'Usual month':
+            rows = []
+            r += 1
+            while r <= last and not _s(book.get(s, r, c1)).startswith(('↑', '⚠️')) and \
+                    not (_s(book.get(s, r, c1)) == 'Category' and _s(book.get(s, r, c1 + 1)) == 'Usual month') and r <= r2:
+                rows.append(r)
+                r += 1
+            secs.append(rows)
+            continue
+        r += 1
+    return s, c1, secs[:5]
+
+
+def migrate(old, new_book, new_info):
+    """Patch for the new planner + a report. The new planner's sample rows are replaced."""
+    p, report = Patch(), {'not_moved': [], 'check': []}
+    if old['year']:
+        s, r, c, _, _ = v9_box(new_book, 'SetupYear')
+        p.set(s, r, c, old['year'])
+    if old['currency']:
+        p.set('Setup', 7, 3, old['currency'])
+    # accounts
+    s, r1, c1, r2, _ = v9_box(new_book, 'SetupAccounts')
+    accs = old['accounts'] or [{'name': 'M-Pesa', 'type': 'M-Pesa', 'start': None}]
+    start = f"{old['year']}-01-01" if old['year'] else None
+    for i, r in enumerate(range(r1, r2 + 1)):
+        a = accs[i] if i < len(accs) else None
+        vals = [a['name'], V9_ACCOUNT_TYPES.get(a['type'], 'Bank' if 'bank' in a['type'].lower() else 'Mobile money'),
+                a['start'], start if a['start'] is not None else None] if a else [None] * 4
+        for j, v in enumerate(vals):
+            p.set(s, r, c1 + j, v)
+    if len(accs) > r2 - r1 + 1:
+        report['not_moved'].append(f'{len(accs) - (r2 - r1 + 1)} accounts (the list is full)')
+    main_acc = next((a['name'] for a in accs if a['type'] == 'M-Pesa'), accs[0]['name'])
+    cash_acc = next((a['name'] for a in accs if a['type'] == 'Cash' or a['name'].lower() == 'cash'), None)
+    words = old['rules']
+    transfer_cat, balance_cat = 'Move between my accounts', 'Balance check'
+    tw = sorted(set(words.get('Transfer between my accounts', []) + words.get('Cash withdrawal', [])))
+    # categories
+    s, r1, c1, r2, _ = v9_box(new_book, 'SetupCategories')
+    rows = []
+    for grp in ('Income', 'Bills', 'Everyday'):
+        for n in old['categories'].get(grp, []):
+            rows.append([n, grp, '–' if grp == 'Income' else old['needs'].get(n, 'Need' if grp == 'Bills' else 'Want'),
+                         old['due'].get(n), ', '.join(words.get(n, []))])
+    rows += [[transfer_cat, 'Transfer', '–', None, ', '.join(tw)], [balance_cat, 'Transfer', '–', None, '']]
+    for i, r in enumerate(range(r1, r2 + 1)):
+        for j, v in enumerate(rows[i] if i < len(rows) else [None] * 5):
+            p.set(s, r, c1 + j, v)
+    if len(rows) > r2 - r1 + 1:
+        report['not_moved'].append('categories: ' + ', '.join(x[0] for x in rows[r2 - r1 + 1:]) + ' (the list is full: insert rows inside it, then run this again)')
+    # pots
+    s, r1, c1, r2, _ = v9_box(new_book, 'SetupPots')
+    pots = old['categories'].get('Savings', [])
+    for i, r in enumerate(range(r1, r2 + 1)):
+        n = pots[i] if i < len(pots) else None
+        if n:
+            sv = old['saved'].get(n) or {}
+            typ = 'Emergency fund' if n == old['ef_category'] else _guess(n, V9_POT_TYPES, POT_GUESS[1:])
+            vals = [n, typ, sv.get('have'), sv.get('target'), sv.get('by'), None, None, ', '.join(words.get(n, [])), 'No']
+            if sv.get('have') is None:
+                report['check'].append(f'{n}: no starting balance in the old Profile, so Balance on start date is empty')
+        else:
+            vals = [None] * 9
+        for j, v in enumerate(vals):
+            p.set(s, r, c1 + j, v)
+    if len(pots) > r2 - r1 + 1:
+        report['not_moved'].append('savings pots: ' + ', '.join(pots[r2 - r1 + 1:]))
+    # loans: v9 counts repayments from the start date, so "owed on start date" = owed today + what the old log repaid
+    s, r1, c1, r2, _ = v9_box(new_book, 'SetupLoans')
+    ln = old['categories'].get('Debt', [])
+    fuliza = next((n for n in ln if re.search(r'fuliza|overdraft', n, re.I)), None)
+    repaid = defaultdict(float)   # repaid minus borrowed this year, per loan
+    for e in old['log']:
+        repaid[e['category']] += e['amount']
+        if e['category'] == 'Borrowed money' and fuliza and re.search(r'fuliza|overdraft', e['note'], re.I):
+            repaid[fuliza] -= e['amount']
+    for i, r in enumerate(range(r1, r2 + 1)):
+        n = ln[i] if i < len(ln) else None
+        if n:
+            lo = old['loans'].get(n) or {}
+            owe = lo.get('owe')
+            owed_start = (owe or 0) + repaid.get(n, 0) if owe is not None else None
+            w = words.get(n, []) + (words.get('Borrowed money', []) if n == fuliza else [])
+            rate = round(lo['rate'], 4) if lo.get('rate') is not None else None
+            vals = [n, _guess(n, V9_LOAN_TYPES, LOAN_GUESS), owed_start, rate, None, None, ', '.join(sorted(set(w)))]
+            report['check'].append(f'{n}: owed on start date set to {owed_start:,.0f} (owed today, plus what the old log repaid this year, '
+                                   'less what it borrowed). '
+                                   'Check it against the lender' if owed_start is not None else f'{n}: no amount owed in the old planner')
+        else:
+            vals = [None] * 7
+        for j, v in enumerate(vals):
+            p.set(s, r, c1 + j, v)
+    if len(ln) > r2 - r1 + 1:
+        report['not_moved'].append('loans: ' + ', '.join(ln[r2 - r1 + 1:]))
+    # My Plan: names and amounts; a month is written only where it differs from the usual
+    ps, pc, secs = _plan_sections(new_book)
+    lists = [old['categories'].get('Income', []), old['categories'].get('Bills', []), old['categories'].get('Everyday', []), pots, ln]
+    for sec, names in zip(secs, lists):
+        for i, r in enumerate(sec):
+            n = names[i] if i < len(names) else None
+            b = old['budget'].get(n) or {}
+            usual = b.get('usual')
+            vals = [n, usual] + [(b.get('months') or {}).get(m) if (b.get('months') or {}).get(m) not in (None, usual) else None
+                                  for m in range(1, 13)] if n else [None] * 14
+            for j, v in enumerate(vals):
+                p.set(ps, r, pc + j, v)
+        if len(names) > len(sec):
+            report['not_moved'].append('My Plan rows: ' + ', '.join(names[len(sec):]))
+    # Money In & Out (the old Money Log had no accounts: rows go to the main account unless the category says otherwise)
+    grp = {c: g for g, lst in old['categories'].items() for c in lst}
+    r = V9_MONEY_FIRST
+    out_rows, to_sort = [], 0
+    for e in sorted(old['log'], key=lambda x: x['date']):
+        c, g = e['category'], grp.get(e['category'])
+        src = 'SMS' if e['added_by'] == 'SMS' else 'Me'
+        base = {'date': e['date'], 'amount': e['amount'], 'note': e['note'], 'account': main_acc, 'source': src}
+        if g == 'Income':
+            out_rows.append(dict(base, dir='in', cat=c))
+        elif g in ('Bills', 'Everyday', 'Savings', 'Debt'):
+            out_rows.append(dict(base, dir='out', cat=c))
+        elif c == 'Cash withdrawal':
+            out_rows.append(dict(base, dir='out', cat=transfer_cat))
+            out_rows.append(dict(base, dir='in', cat=transfer_cat, account=cash_acc) if cash_acc else
+                            dict(base, dir='in', cat='', note=(e['note'] + ' (cash: which account?)').strip()))
+        elif c == 'Transfer between my accounts':
+            out_rows.append(dict(base, dir='out', cat='', note=(e['note'] + ' (move: from which account to which?)').strip()))
+        elif c == 'From my emergency fund':
+            out_rows.append(dict(base, dir='in', cat=old['ef_category'] if old['ef_category'] in pots else ''))
+        elif c == 'Borrowed money':
+            is_f = fuliza and re.search(r'fuliza|overdraft', e['note'], re.I)
+            out_rows.append(dict(base, dir='in', cat=fuliza if is_f else ''))
+        else:   # From my savings, Miscellaneous or a removed category: the person picks
+            out_rows.append(dict(base, dir='in' if c == 'From my savings' else 'out', cat='',
+                                 note=(e['note'] + f' (was: {c})').strip()))
+    have = new_book.max_row(V9_MONEY)
+    for x in out_rows:
+        status = 'Done' if x['cat'] and x['account'] else 'To sort'
+        to_sort += status == 'To sort'
+        for col, v in ((2, x['date']), (3, x['amount'] if x['dir'] == 'in' else None), (4, x['amount'] if x['dir'] == 'out' else None),
+                       (5, x['account']), (6, x['cat'] or None), (8, x['note']), (9, None), (10, None), (11, x['source']), (12, status)):
+            p.set(V9_MONEY, r, col, v)
+        r += 1
+    for rr in range(r, max(have, V9_MONEY_FIRST) + 1):   # clear the sample rows below
+        if any(new_book.get(V9_MONEY, rr, c) not in (None, '') for c in (2, 3, 4, 5, 6, 8, 9, 10, 11, 12)):
+            for c in (2, 3, 4, 5, 6, 8, 9, 10, 11, 12):
+                p.set(V9_MONEY, rr, c, None)
+    if any(a['type'] == 'Bank' for a in accs):
+        report['check'].append(f'Every old row went to {main_acc}, because the old planner had no account column. Bank rows '
+                               'will show as not adding up until their account is changed, or until a bank statement is imported.')
+    report.update({'money_rows': len(out_rows), 'to_sort': to_sort, 'categories': len(rows), 'pots': len(pots), 'loans': len(ln),
+                   'accounts': len(accs)})
+    return p, report
+
+
+def cmd_migrate(a):
+    old_book, _ = open_book(a.old, data_only=True)
+    old = read_old_planner(old_book)
+    new_book, new_wb = open_book(a.new)
+    ver = planner_version(new_book)
+    if not is_v9(ver) or ver not in SUPPORTED_VERSIONS:
+        fail('VERSION', f'The new planner is {ver or "not a Fnsoko planner"}. Move into a {CURRENT_VERSION} copy.')
+    info = planner_info_v9(new_book, ver)
+    patch, report = migrate(old, new_book, info)
+    if new_wb is not None:
+        if os.path.abspath(a.out) == os.path.abspath(a.new) and not a.in_place:
+            fail('OVERWRITE', 'Refusing to overwrite the new planner. Pass --in-place if the person agreed.')
+        patch.apply(new_wb)
+        new_wb.save(a.out)
+    else:
+        json.dump({'writes': patch.writes(), 'value_input_option': 'USER_ENTERED'}, open(a.out, 'w'), indent=1, ensure_ascii=False,
+                  default=str)
+    print(json.dumps(dict(report, ok=True, saved=a.out, old_version=old['version'], new_version=ver), ensure_ascii=False, default=str))
 
 
 # ----------------------------------------------------------------------------- insights
@@ -1120,6 +1923,9 @@ def _p(x):
 def insight_data_from_planner(path):
     """Read everything the insights need from a downloaded planner (.xlsx with cached values)."""
     info, _ = planner_info(path)
+    if info.get('v9'):
+        book, _ = open_book(path, data_only=True)
+        return insight_data_v9(book, planner_info_v9(book, info['version']))
     wb = load_planner(path, data_only=True)
     ver = info['version']
     L = layout(ver)
@@ -1325,6 +2131,18 @@ def _rate(v):
     return x / 100 if pct or x > 1 else x
 
 
+def _v9_rows_from_data(data):
+    """data.json built from a v9 planner: log rows with direction (or Money in / Money out)."""
+    rows = []
+    for x in data.get('log', []):
+        inn, out = to_amount(x.get('in')), to_amount(x.get('out'))
+        d = x.get('direction') or ('in' if inn else 'out')
+        rows.append({'date': (to_date(x.get('date')) or dt.datetime(1900, 1, 1)).strftime('%Y-%m-%d') if x.get('date') else None,
+                     'category': _s(x.get('category')), 'amount': to_amount(x.get('amount')) or inn or out,
+                     'direction': d, 'note': x.get('note') or ''})
+    return v9_log(rows, data.get('categories') or {}, (data.get('emergency_fund') or {}).get('category'))
+
+
 def _clean_data(data):
     """Accept Google Sheets' formatted text ('40,699', '7.5%', 'per month', '1') as well as plain numbers."""
     d = dict(data)
@@ -1359,6 +2177,8 @@ def _clean_data(data):
 
 def compute_insights(data, month=None, today=None, whatifs=()):
     today = today or dt.date.today()
+    if any(('direction' in x or 'in' in x or 'out' in x) for x in data.get('log', [])):
+        data = dict(data, log=_v9_rows_from_data(data))
     data = _clean_data(data)
     log = []
     for x in data.get('log', []):
@@ -1399,6 +2219,9 @@ def compute_insights(data, month=None, today=None, whatifs=()):
     if nl is not None and tot['out'] > 0:
         out['coverage'] = {'not_logged': _r(nl), 'share_logged': _r(max(0.0, min(1.0, tot['out'] / (tot['out'] + max(0.0, nl))))),
                            'label': 'VERIFIED' if abs(nl) < 1 else 'PROVISIONAL'}
+    elif str((data.get('month_status') or {}).get(str(mo), '')).lower().startswith('something'):
+        out['coverage'] = {'label': 'PROVISIONAL', 'note': "The planner's month check says something is missing: an account's balance "
+                                                           "doesn't match what's recorded (a fee, cash, or a small send)."}
     else:
         out['coverage'] = {'label': 'ESTIMATED', 'note': 'No Month-End Check balances for this month, so we can only see what was logged.'}
 
@@ -1761,7 +2584,12 @@ def main():
     c.add_argument('--sms', help='SMS Inbox texts (JSON list or one per line) when the planner file has no SMS Inbox, e.g. read through the Google Sheets connector')
     c = s.add_parser('write'); c.add_argument('sorted'); c.add_argument('--planner', required=True); c.add_argument('--answers')
     c.add_argument('--out', required=True); c.add_argument('--in-place', action='store_true')
-    c = s.add_parser('export'); c.add_argument('sorted'); c.add_argument('--answers')
+    c = s.add_parser('export'); c.add_argument('sorted'); c.add_argument('--answers'); c.add_argument('--planner')
+    c = s.add_parser('migrate', help='move a v7 (or v6) planner into a fresh v9 copy')
+    c.add_argument('old', help='the old planner (.xlsx, or Google Sheets reads .json)')
+    c.add_argument('--into', dest='new', required=True, help='the new v9 copy (.xlsx, or Google Sheets reads .json)')
+    c.add_argument('--out', required=True, help='.xlsx for a file; .json of Google Sheets writes for reads')
+    c.add_argument('--in-place', action='store_true')
     c = s.add_parser('log'); c.add_argument('--folder', required=True); c.add_argument('--mode', required=True)
     c.add_argument('--rows-auto', type=int); c.add_argument('--questions', type=int); c.add_argument('--step', type=int); c.add_argument('--stuck')
     c = s.add_parser('insights', help='leaks, pace, what-ifs, cash crunch, patterns, health check')
@@ -1773,7 +2601,7 @@ def main():
     c.add_argument('--name', help="the person's first name for the title (optional)"); c.add_argument('--out', required=True)
     a = p.parse_args()
     {'dashboard': cmd_dashboard, 'check': cmd_check, 'parse': cmd_parse, 'sort': cmd_sort, 'write': cmd_write, 'export': cmd_export, 'log': cmd_log,
-     'insights': cmd_insights}[a.cmd](a)
+     'insights': cmd_insights, 'migrate': cmd_migrate}[a.cmd](a)
 
 
 if __name__ == '__main__':
