@@ -1,6 +1,112 @@
-# Fnsoko Money Planner map (version FNSOKO-PLANNER-v7)
+# Fnsoko Money Planner map
 
-**v7 (Dec 2026) in one line:** up to 50 categories per group on Setup, Need/Want picked beside each Bills and Everyday name, longer lists on My Money Profile and My Budget (names there are plain text the script keeps in step with Setup), Money Log to row 10,009, and a "Bring in my old planner" menu. Cells below are v7; **v6 differences are in the section "v6 (previous version)" at the end.** Check `Workings!C205` first.
+Two versions are supported: **v9 (current, Dec 2026)** and **v7 (previous)**. Check the version first:
+- v9: Workings C3 starts with `v9` (e.g. "v9 (Dec 2026)"), and there is a **Money In & Out** tab.
+- v7: Workings C205 = `FNSOKO-PLANNER-v7`, and there is a **Money Log** tab.
+
+# v9 (current): FNSOKO-PLANNER-v9
+
+**v9 in one line:** a handful of tabs, three places to type (Setup, My Plan, Money In & Out), every row has an account, and the maths sits in one hidden Workings tab.
+
+## Tabs
+
+| Tab | Shown | What it is |
+|---|---|---|
+| Home | yes | The month at a glance: Money Ladder step and next move, plan vs actual, needs/wants/future, biggest overs, safety and debt, "Does [month] add up?" by account, every spending category. Read only. Period picker C6 |
+| Setup | yes | About me, accounts, categories, savings pots, loans, big-picture choices, payslip calculator. Typed once |
+| My Plan | yes | The budget: a usual month per category, months that differ, monthly check-in and quarterly review |
+| Money In & Out | yes | Every shilling in or out, one row each. SMS rows arrive here by themselves |
+| My Big Picture | yes | The long view: year, needs/wants/future by month, emergency fund, goals, debt-free plan, net worth, retirement. Read only |
+| SMS Inbox | hidden | Raw messages from the phone, exactly as received. Nothing is deleted |
+| Workings | hidden | All the maths. Never type here |
+
+People find hidden tabs with the **☰** button at the bottom left.
+
+## Setup (read lists by named range: rows can be inserted inside a list)
+
+| Block | Named range (Dec 2026 master) | Columns |
+|---|---|---|
+| About me | C6:C11 (fixed) | C6 name, C7 currency, **C8 year (`SetupYear`)**, C9 payday (day of month), C10 age (`MyAge`), C11 income irregular? Yes/No (`Irregular`) |
+| My accounts | `SetupAccounts` B16:E25 (10 rows) | Account, Type (Mobile money / Bank / Cash / …), Balance on start date, Start date (the day their records begin) |
+| My categories | `SetupCategories` B31:F70 | Category, Group (**Income / Bills / Everyday / Transfer**), Need or want (Need / Want / –), Due day, Words to match in SMS (comma-separated) |
+| My savings pots | `SetupPots` B76:J90 | Pot, Type (Emergency fund, SACCO, Money market fund, Chama, Shares, T-bills & bonds, Land / property, Pension, Other savings), Balance on start date, Target (goals only), By when, Value now (optional), As at, Words to match, Adjust target for price rises? Yes/No |
+| My loans | `SetupLoans` B96:H110 | Loan, Type (Overdraft (Fuliza), Mobile loan, Bank loan, SACCO loan, HELB, Credit card, Car or home loan, Family & friends, Other loan), Owed on start date, Interest % a year, Lender says I owe (optional), As at, Words to match |
+| Big-picture choices | `SetupChoices` C124:C133 | Emergency fund months (empty = 3, or 6 if income is irregular), extra loan payment a month, which loan first (Highest interest first / Smallest loan first), stop-work age, income wanted then, expected return, price rise, share of pot spent a year, raise amount, share of raise to Future |
+| Payslip calculator | `PayslipGross` C139 | Gross monthly salary → take-home (ESTIMATED). Rates below it |
+
+Rules for Setup:
+- **A pot is the savings category.** Saving into a pot = a Money Out row with the pot as the category; taking money out = a Money In row on the pot. The pot typed **Emergency fund** is the one the Ladder uses.
+- **A loan is the debt category.** Borrowing (a Fuliza draw, a Tala loan) = a Money In row on the loan; paying back = a Money Out row.
+- **Transfer group:** "Move between my accounts" (the move category) and "Balance check" (a row with no amount, just the balance, for cash and banks without SMS).
+- **Words to match** are what the SMS sorter looks for (longest first: "MARY ACHIENG" beats "MARY"). They only help for names that appear in messages: tills, paybills, people paid often. They are the v9 "rules": there is no My Rules tab.
+- Names are used once. My Plan and Money In & Out pick from Setup, so add or rename a category on Setup first.
+- Rows typed **below** a list are not counted. To add more, insert a row **inside** the list.
+
+## My Plan
+
+Five lists, each under a "Category | Usual month | Jan … Dec | Year" header: **Income** (header row 7), **Bills & subscriptions** (18), **Everyday spending** (35), **Saving into my pots** (54), **Paying my loans** (67) in the Dec 2026 master. `PlanGrid` = B8:O77.
+- B category (picked from Setup), C usual month, D..O a month **only when it differs** (January school fees, December gifts; blank = usual), P year (formula).
+- Plan from a low month. Irregular income: plan it at 0 or a realistic low.
+- Under each list a grey line turns into a warning when the list is full.
+- Below: **monthly check-in** (rows 82-93: priorities, what went well, what to do better) and **quarterly review** (rows 97-100).
+
+## Money In & Out (header row 5, rows from 6)
+
+| Col | What | Who fills it |
+|---|---|---|
+| B | Date | SMS sorter, Claude, or the person |
+| C | Money in | |
+| D | Money out | |
+| E | Account (from Setup) | |
+| F | Category (from Setup: category, pot or loan) | |
+| **G** | **Group: a formula for the whole column. Never write here** | the planner |
+| H | Note / who | |
+| I | Balance after (the balance the SMS or statement states) | |
+| J | Reference (the M-Pesa code from an SMS) | SMS sorter only |
+| K | Source: **SMS / Statement / Me** | |
+| L | Status: **To sort / Done** | |
+
+- **The person's one job:** give every yellow "To sort" row a category. Home shows "📌 N to sort".
+- **Moving their own money = two rows:** an out row on the account it left, an in row on the account it reached, both on the Transfer category. Agent cash = out of M-Pesa, into Cash.
+- **Balance check:** a row with only Account, Category = Balance check and Balance after. That's how cash and banks without SMS are checked.
+- The planner checks each account each month by comparing Balance after with what the rows add up to: "Adds up", "Something's missing" or "Not checked" (Home "Does [month] add up?"; Workings "Does each month add up? (by account)"). That's step 1 of the Ladder.
+- Write rows only at the first empty row, columns B:F and H:L. In Google Sheets send two ranges (B:F and H:L), never one range that covers G.
+
+## SMS Inbox (hidden; header row 5, rows from 6)
+
+B Received, C From, D Message (raw, word for word), E Reference, F Status: **To sort / Moved / Ignored**. The planner's script saves every message and sorts standard M-Pesa and many bank messages into Money In & Out by itself when they arrive (menu Fnsoko > Sort my SMS now runs it again). What it can't sort stays "To sort" for you (`sms-inbox.md`).
+
+## Workings (hidden; read only)
+
+Find figures by the label in column B, not by row number (rows move when the planner changes). Labels the skill uses: Version (C3), Must-pay a month, Emergency fund now, EF months, EF target months, Expensive debt owed, Total owed, Net worth, Future aim for now, Rows to sort, Borrowed (period), Debt-free in (months), **Current step**, Headline, Next move, "Does each month add up? (by account)" and the "Month" row under it (one status per month).
+
+## Fnsoko menu (appears once the script is switched on)
+
+Sort my SMS now · Connect my phone (SMS) · Email me weekly and month-end updates (on/off) · Start my next year · Bring in my old planner (from another v8/v9 copy; for a v7 planner it says to ask Claude or ChatGPT: see `move-to-v9.md`) · About my planner.
+
+## Where people look (v9)
+
+- "Where am I?": **Home**, top (Money Ladder).
+- "Did my month add up?": **Home**, "Does [month] add up?".
+- "Am I overspending?": **Home**, biggest overs and every spending category.
+- Emergency fund, goals, debt-free date, net worth, retirement: **My Big Picture**.
+- "What's waiting for me?": **Money In & Out**, yellow "To sort" rows.
+
+## Reading a v9 planner through Google Sheets
+
+The script reads a v9 planner from a **reads file** as well as from an .xlsx:
+
+1. Get the named ranges once: `get_spreadsheet` with fields `namedRanges`. Turn each into `"Name": "Tab!B31:F70"`.
+2. Read each tab from A1 with `get_values`: `Setup!A1:K160`, `'My Plan'!A1:Q101`, `'Money In & Out'!A1:L<last row>`, `'SMS Inbox'!A1:F<last row>`, `Workings!A1:R120` (add more Workings rows if a label you need sits lower).
+3. Save `{"Setup": <values>, "My Plan": <values>, "Money In & Out": <values>, "SMS Inbox": <values>, "Workings": <values>, "_named": {...}}` as `READS.json`. Use the values exactly as the connector returns them (formatted text like "36,000" or "1 Jul 2026" is fine).
+4. Run `check`, `sort`, `write`, `insights`, `dashboard` and `migrate` with `READS.json` in place of the .xlsx.
+5. `write` and `migrate` then save **Google Sheets writes** (`{"writes": [{"range": ..., "values": [[...]]}], "value_input_option": "USER_ENTERED"}`). Show the person what will be written, then send each one with `update_values` (USER_ENTERED). Re-read before writing if the person may have typed in the meantime.
+
+---
+
+# v7 (previous version): FNSOKO-PLANNER-v7
+
+**v7 (Dec 2026) in one line:** up to 50 categories per group on Setup, Need/Want picked beside each Bills and Everyday name, longer lists on My Money Profile and My Budget (names there are plain text the script keeps in step with Setup), Money Log to row 10,009, and a "Bring in my old planner" menu. Cells below are v7. v6 is no longer supported for writing: move it to v9 (`move-to-v9.md`).
 
 White boxes = the person types. **Green boxes fill themselves** from My Money Profile (see below). Everything else fills itself in. The version is stored in `Workings!C205`; the skill writes to the current and previous versions (see SKILL.md).
 
@@ -14,7 +120,7 @@ v7 has 18 tabs (v6: 17, plus SMS Inbox in the SMS-ready copy): Start Here (with 
 
 **Hidden tabs (template from 14 Nov 2026):** a new copy opens with only Start Here, Setup, My Money Profile, My Budget, Money Log and This Month showing. The rest are hidden, not removed: their formulas still work and the Sheets connector still reads them. SMS Inbox and My Rules show themselves when the first SMS arrives; Workings stays hidden. When you send someone to a hidden tab, tell them how to see it: **Fnsoko (top menu) > Show all my tabs** (or Show my month-end tabs / Show my savings and debt tabs), or the **☰** button at the bottom left, then the tab name.
 
-## How the tabs feed each other
+### How the tabs feed each other
 
 - **Money Log** (the only daily input) feeds This Month, My Year, Month-End Check, My 50-30-20, My Emergency Fund, Goals and the net-worth auto rows.
 - **Setup** (categories + Need/Want tags) fills the Money Log list, My Rules and the 50/30/20 split straight away. The names on **My Money Profile and My Budget** follow through the planner's script ("Tidy my lists"), which runs when the person edits Setup, when the planner opens, after Sort my SMS now, and from **Fnsoko > Tidy my lists**. Edits you make through the Sheets connector don't run it: after you add, rename or remove a category on Setup, ask the person to click **Fnsoko > Tidy my lists** (or reload the planner), then read the Profile and Budget again before writing amounts.
@@ -24,7 +130,7 @@ v7 has 18 tabs (v6: 17, plus SMS Inbox in the SMS-ready copy): Start Here (with 
 - **My Net Worth** (pension, shares) and average Future feed the hints on My Future.
 - **All of the above** feed My Money Ladder (the 7 steps, current step, next move).
 
-## Boxes that fill themselves from My Money Profile (green)
+### Boxes that fill themselves from My Money Profile (green)
 
 The Profile is where people type amounts. These boxes hold formulas that copy from it. Older v5 copies may not have all these links, so **check whether a cell holds a formula before writing**. If it does, write to the Profile (or, for a name, to Setup) instead.
 
@@ -45,7 +151,7 @@ The Profile is where people type amounts. These boxes hold formulas that copy fr
 
 Typed rows start after the linked ones: My Net Worth rows 32-42, deposit logs from row 65 (emergency fund) and row 106 (goals). In v6 and v7 every My Goals and My Loans row is linked. Spending-account balances are typed once, on Month-End Check.
 
-## Special Money Log categories (not income or spending)
+### Special Money Log categories (not income or spending)
 
 | Category | Use for |
 |---|---|
@@ -57,7 +163,7 @@ Typed rows start after the linked ones: My Net Worth rows 32-42, deposit logs fr
 
 Savings into the emergency fund use the category chosen in My Emergency Fund H11 (default "Emergency fund"). Savings for a goal use a Savings category named exactly like the goal.
 
-## Input cells
+### Input cells
 
 | Tab | Cells | What |
 |---|---|---|
@@ -94,11 +200,11 @@ Savings into the emergency fund use the category chosen in My Emergency Fund H11
 | | C17:J24 | C Loan, E Lender, F Owe today, G Rate, H per year/per month, I Minimum, J My order |
 | My Future | C6:C13 | Age, target age, monthly income wanted (today's money), saved today, added monthly, return, inflation, yearly spend share |
 
-## Planner menu (Fnsoko, top of the sheet)
+### Planner menu (Fnsoko, top of the sheet)
 
 v7 adds **Tidy my lists** (brings My Budget and the Profile in step with Setup) and **Bring in my old planner** (in a fresh v7 copy: copies everything from a v6 planner and checks each month's totals match). Moving someone to v7 = they make a copy of the latest planner, open it, and run Bring in my old planner with their old planner's link. Never move their numbers by hand cell by cell when the menu can do it.
 
-## Where people look
+### Where people look
 
 - "Where am I?": **My Money Ladder**
 - "Did my month add up?": **Month-End Check**
@@ -106,14 +212,3 @@ v7 adds **Tidy my lists** (brings My Budget and the Profile in step with Setup) 
 - "How long until my fund is full?": **My Emergency Fund**
 - "When will I be debt-free?": **My Loans** (the plan under the loan list)
 - "Am I on track to retire?": **My Future**
-
-## v6 (previous version)
-
-Same tabs and the same cells everywhere except:
-
-- **Setup** B13:F27, 15 per group: B Income, C Bills, D Everyday, E Savings, F Debt. Need/Want in a separate table: Bills names B36:B50 with tags C36:C50, Everyday names D36:D50 with tags E36:E50.
-- **My Money Profile:** income C23:G37, must pay C43:G72, debts C78:G85, savings B91:G103 (91 = emergency fund, D91 target), money rules C107:G110, still to find out C114:G118, payslip gross C123 (rates C127:C130). Names fill themselves from Setup with formulas. Goal n = Profile row 91+n; loan n = Profile row 77+n. Savings with only "Have now" can show as goal cards.
-- **My Budget:** C10:O24 / C29:O43 / C48:O62 / C67:O81 / C86:O100.
-- **Money Log:** B10:F2009.
-- **My Loans H9:** month of C6 "Last checked", or January of the Setup year when C6 is empty.
-- No Tidy my lists or Bring in my old planner.

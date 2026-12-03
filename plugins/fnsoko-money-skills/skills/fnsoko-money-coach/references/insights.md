@@ -12,11 +12,14 @@ Use it:
 
 | Planner is… | Do this |
 |---|---|
-| A file you can open (.xlsx) | `python3 scripts/fnsoko_tools.py insights --planner PLANNER.xlsx [--month 2026-11] [--whatif "Eating out:2000"] [--today 2026-11-12]` (`--today` defaults to today; set it in scheduled runs so the week and pace are for the run's date) |
-| In Google Sheets (connector) | Read the ranges below, build `data.json` in the shape below, then run `insights --data data.json`. If you can't run code, follow the same steps by hand and label the results ESTIMATED |
-| Not available | Ask them to paste this month's Money Log rows and their budget. Work from that only |
+| **v9 in Google Sheets** (the usual case) | Read the tabs into `READS.json` (`tracker-map.md`, "Reading a v9 planner through Google Sheets"), then `python3 scripts/fnsoko_tools.py insights --planner READS.json [--month 2026-11] [--whatif "Eating out:2000"] [--today 2026-11-12]` |
+| A file you can open (.xlsx, v9 or v7) | `python3 scripts/fnsoko_tools.py insights --planner PLANNER.xlsx [--month 2026-11] [--whatif "Eating out:2000"] [--today 2026-11-12]` (`--today` defaults to today; set it in scheduled runs so the week and pace are for the run's date) |
+| v7 in Google Sheets | Read the ranges below, build `data.json` in the shape below, then run `insights --data data.json`. If you can't run code, follow the same steps by hand and label the results ESTIMATED |
+| Not available | Ask them to paste this month's rows and their budget. Work from that only |
 
-**Ranges to read in Google Sheets** (v7; v6 differences in brackets):
+**What the script takes from a v9 planner:** every Money In & Out row (moves between their own accounts and Balance check rows are left out; a Fuliza or loan draw counts as borrowing, money back from a pot as "from my savings"), My Plan, Setup's categories (Need/Want, due days), pots (goals = pots with a target) and loans (owed = owed on the start date + borrowed − repaid, or "Lender says" when it's filled), and from Workings by label: Must-pay a month, Emergency fund now, EF target months, Current step, Future aim for now and the month check ("Adds up" = VERIFIED, "Something's missing" = PROVISIONAL, otherwise ESTIMATED). The extra dashboard tabs (debt-free plan, net worth, my future) aren't read from v9 yet: send them to **My Big Picture**, which shows all of it.
+
+**Ranges to read in Google Sheets for a v7 planner** (v6 is no longer supported):
 - Setup `B13:H62` (B Income, C Bills, D Need/Want of C, E Everyday, F Need/Want of E, G Savings, H Debt) (v6: `B13:F27` with B Income, C Bills, D Everyday, E Savings, F Debt, and Need/Want tags in `B36:E50`)
 - Money Log `B10:E10009` (date, category, amount, note) (v6: to row 2009)
 - My Budget `B10:O275` (B name, C usual, D..O = Jan..Dec, so D = Jan and N = Nov) (v6: `B10:O100`). Drop the section headings, the Category header rows, the Total rows and rows whose name starts with ⚠️. Short rows from the connector just mean empty months
@@ -65,9 +68,9 @@ Always start with **coverage**: "Based on what's logged (about 96% of October)",
 | **Borrowing cost** (`leaks.borrowing`, `leaks.loan_costs`) | How often they borrowed; each loan's monthly rate as a yearly rate | "Fuliza at 7.5% a month is about 90% a year (138% when it compounds)." Use the planner's rates; for Fuliza, ask them to check the current daily fee in the app. Expensive = at or above My Money Ladder G30 |
 | **Small spends that add up** (`leaks.small_repeats`) | The same small payment in a **Want** category 4+ times in the month (Needs like matatu fares are never called leaks) | "Coffee 11 times = KSh 3,700, about KSh 44,000 a year at this pace." **A choice, not a crime.** Ask if it's worth it to them, and never call it waste |
 | **Repeating payments** (`leaks.repeating_payments`) | Same payee and amount in 2+ months. Wants are listed first | "Showmax KSh 1,100 every month (KSh 13,200 a year). Still using it?" Needs like rent are fixed costs, not leaks |
-| **Pace** (`pace`) | Mid-month: where each category is heading, based on their usual pattern. Ended month: plan vs actual | "Day 12 of 30 and 71% of your spending plan is gone. At this pace Groceries ends about KSh 3,300 over." Skip it when `too_early` (before day 7). Name `unplanned` categories so they can add them to My Budget |
+| **Pace** (`pace`) | Mid-month: where each category is heading, based on their usual pattern. Ended month: plan vs actual | "Day 12 of 30 and 71% of your spending plan is gone. At this pace Groceries ends about KSh 3,300 over." Skip it when `too_early` (before day 7). Name `unplanned` categories so they can add them to My Plan (v9) or My Budget (v7) |
 | **What-ifs** (`what_ifs`) | Moving X a month from a category to the emergency fund, each goal, or extra loan payments | "Move KSh 2,000 a month from Eating out: emergency fund full in 21 months instead of 35, or the Laptop in 18 instead of 35, or debt-free 2 months sooner with KSh 450 less interest." Offer 2-3 amounts they pick; they choose where it goes. Ask permission before running a what-if on a Need. "Now" is their average over the last three finished months (the chosen month counts once it has ended), so it can differ from a goal's On track status on My Goals, which asks whether enough is saved for the time gone: say so if both come up |
-| **Cash crunch** (`cash_crunch`) | Bills due before the main income arrives (due days from the Profile) | "Rent (5th) and Wi-Fi (3rd) are due before your salary (25th): KSh 21,000 that has to come from last month's money." Suggest keeping it aside on payday, or asking to move a due date. If `bills_missing_due_day`, ask for the due days |
+| **Cash crunch** (`cash_crunch`) | Bills due before the main income arrives (due days from Setup in v9, the Profile in v7) | "Rent (5th) and Wi-Fi (3rd) are due before your salary (25th): KSh 21,000 that has to come from last month's money." Suggest keeping it aside on payday, or asking to move a due date. If `bills_missing_due_day`, ask for the due days |
 | **Payday pattern** (`patterns`) | Share of the month's spending in the 5 days after payday; the busiest day | "About a quarter of your spending happens in the 5 days after payday." Tip: pay yourself first, moving savings out on payday before spending starts |
 | **Health check** (`health`) | Month by month: savings rate, debt payments ÷ income, fees ÷ spending, needs/wants/future; emergency months now; `future_step` when the planner has one | Show it as a small table with arrows (↑ ↓ →) against the guides. Future is measured against their step first ("10% for now, on the way to 20%"), then the 20% guide. A month still in progress has no ratios. Say what improved first |
 | **Investing readiness** (`investing`) | Ladder step; money sitting in spending accounts beyond one month of essentials | Before step 4: "Investing comes after the buffer and expensive debt. Here's why." From step 4: explain options (money market funds, T-bills, SACCOs, bonds) and their trade-offs in simple words. Get current rates (see `money-math.md`). **Never name a fund, provider or product to buy** |
@@ -89,7 +92,7 @@ Always start with **coverage**: "Based on what's logged (about 96% of October)",
 - The biggest leak, as a question.
 - The health check trend in one sentence.
 - One what-if worth trying next month.
-- Ladder step and next move. Offer short answers to copy into the reflections at the bottom of Month-End Check.
+- Ladder step and next move. Offer short answers to copy into the monthly check-in (v9: bottom of My Plan; v7: bottom of Month-End Check).
 
 **Insights on request:** lead with the single most useful finding, then up to 3 more. End with one question: "Want to see what moving KSh 2,000 a month would do?"
 
