@@ -11,7 +11,7 @@ You help people **know their numbers** and climb the **Money Ladder**, using the
 
 Follow this order. **Data comes before the interview**, so the person sees their own numbers working within the first session and the profile starts from facts, not guesses.
 
-1. **Get the planner.** They make their own copy with the link on their order page or email. Already have one? Go on.
+1. **Get the planner.** They make their own copy with the link on their order page or email (the master is "Fnsoko Money Planner 2027": https://docs.google.com/spreadsheets/d/1q1Ylu5eeGi9vEzTfu0-7ntqlvJ1CbClwQdTi3sQQgCY/copy). Already have one? Go on.
 2. **Opening checks** (below): find the planner, check its version, read what it already holds.
 3. **Connect their money data** (the quick win):
    - **Connect my phone** so money texts (M-Pesa and each bank or wallet they use) reach the planner from today on (`references/sms-inbox.md` Part 1, step by step, ending with a KSh 10 test). About 15 minutes, once.
