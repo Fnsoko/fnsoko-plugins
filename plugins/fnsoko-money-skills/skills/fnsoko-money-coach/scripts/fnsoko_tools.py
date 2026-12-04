@@ -614,7 +614,10 @@ def cmd_check(a):
            'accounts': [x for x in info['accounts'] if x['name']]}
     if info.get('v9'):
         out.update({'pots': info['pots'], 'loans': info['loans'], 'transfer_category': info['transfer_cat'],
-                    'balance_check_category': info['balance_cat'], 'fuliza_loan': info['fuliza_cat'],
+                    'fuliza_loan': info['fuliza_cat'],
+                    'month_end_counts': {'where': f"{info['counts_sheet']} B:D (CountDate, CountAcct, CountBal)",
+                                         'filled': info['counts'][-6:],
+                                         'next_empty_row': info['counts_first_empty']},
                     'rows_to_sort': sum(1 for e in info['existing'] if e['status'] == 'To sort')})
         if not info['transfer_cat']:
             out['warning'] = 'Setup has no Transfer category (e.g. "Move between my accounts"). Ask them to add one before importing.'
@@ -1160,6 +1163,7 @@ V9_NAMED = {                # where the named ranges sit in the Dec 2026 master,
     'SetupYear': ('Setup', 8, 3, 8, 3), 'SetupAccounts': ('Setup', 16, 2, 25, 5),
     'SetupCategories': ('Setup', 31, 2, 70, 6), 'SetupPots': ('Setup', 76, 2, 90, 10),
     'SetupLoans': ('Setup', 96, 2, 110, 8), 'PlanGrid': ('My Plan', 8, 2, 77, 15),
+    'CountDate': ('My Plan', 106, 2, 165, 2), 'CountAcct': ('My Plan', 106, 3, 165, 3), 'CountBal': ('My Plan', 106, 4, 165, 4),
 }
 V9_SOURCE = 'Statement'     # Source column choices: SMS, Statement, Me
 V9_POT_TYPES = ['Emergency fund', 'SACCO', 'Money market fund', 'Chama', 'Shares', 'T-bills & bonds', 'Land / property',
@@ -1343,6 +1347,14 @@ def planner_info_v9(book, ver):
         msg, st = book.get(V9_INBOX, r, 4), _s(book.get(V9_INBOX, r, 6))
         if msg and st == 'Moved':
             sms.append(str(msg))
+    counts, count_first_empty = [], None     # My Plan "My month-end counts": what was actually in an account on a date
+    cs, cr1, cc1, cr2, _ = v9_box(book, 'CountDate')
+    for r in range(cr1, cr2 + 1):
+        d, a, b = to_date(book.get(cs, r, cc1)), _s(book.get(cs, r, cc1 + 1)), to_amount(book.get(cs, r, cc1 + 2))
+        if d or a or b is not None:
+            counts.append({'date': d.strftime('%Y-%m-%d') if d else None, 'account': a, 'balance': b, 'row': r})
+        elif count_first_empty is None:
+            count_first_empty = r
     transfer = [c for c in cats['Transfer'] if 'balance' not in c.lower()]
     fuliza = next((l['name'] for l in loans if re.search(r'fuliza|overdraft', ' '.join([l['name'], l['type'], l['words']]), re.I)), None)
     ef = next((p['name'] for p in pots if 'emergency' in p['type'].lower()), None) or \
@@ -1353,7 +1365,8 @@ def planner_info_v9(book, ver):
             'existing': existing, 'last_row': last, 'accounts': accounts, 'sms': sms, 'ref_hashes': ref_h,
             'log_last': 10 ** 7, 'needs': needs, 'due': due, 'pots': pots, 'loans': loans, 'words_cells': words_cells,
             'transfer_cat': transfer[0] if transfer else None,
-            'balance_cat': next((c for c in cats['Transfer'] if 'balance' in c.lower()), None),
+            'balance_cat': next((c for c in cats['Transfer'] if 'balance' in c.lower()), None),   # only in early v9 copies
+            'counts': counts, 'counts_sheet': cs, 'counts_first_empty': count_first_empty,
             'fuliza_cat': fuliza, 'cash_account': cash}
 
 
@@ -1531,7 +1544,7 @@ def _wk_row(book, label, rows=800):
 
 
 def v9_log(existing, cats, ef):
-    """Money In & Out rows as insight rows: transfers and balance checks left out; money back out of a pot or a
+    """Money In & Out rows as insight rows: transfers (and early-v9 Balance check rows) left out; money back out of a pot or a
     loan drawn shown the way the insights expect (From my savings / Borrowed money)."""
     grp = {c: g for g, lst in cats.items() for c in lst}
     log = []
@@ -1746,7 +1759,7 @@ def migrate(old, new_book, new_info):
     main_acc = next((a['name'] for a in accs if a['type'] == 'M-Pesa'), accs[0]['name'])
     cash_acc = next((a['name'] for a in accs if a['type'] == 'Cash' or a['name'].lower() == 'cash'), None)
     words = old['rules']
-    transfer_cat, balance_cat = 'Move between my accounts', 'Balance check'
+    transfer_cat = 'Move between my accounts'
     tw = sorted(set(words.get('Transfer between my accounts', []) + words.get('Cash withdrawal', [])))
     # categories
     s, r1, c1, r2, _ = v9_box(new_book, 'SetupCategories')
@@ -1755,7 +1768,7 @@ def migrate(old, new_book, new_info):
         for n in old['categories'].get(grp, []):
             rows.append([n, grp, '–' if grp == 'Income' else old['needs'].get(n, 'Need' if grp == 'Bills' else 'Want'),
                          old['due'].get(n), ', '.join(words.get(n, []))])
-    rows += [[transfer_cat, 'Transfer', '–', None, ', '.join(tw)], [balance_cat, 'Transfer', '–', None, '']]
+    rows += [[transfer_cat, 'Transfer', '–', None, ', '.join(tw)]]
     for i, r in enumerate(range(r1, r2 + 1)):
         for j, v in enumerate(rows[i] if i < len(rows) else [None] * 5):
             p.set(s, r, c1 + j, v)

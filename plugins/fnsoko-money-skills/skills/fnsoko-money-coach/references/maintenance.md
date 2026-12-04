@@ -4,9 +4,9 @@
 
 - **v9** stores its version in `Workings!C3` (e.g. "v9 (Dec 2026)"); **v7** in `Workings!C205` (`FNSOKO-PLANNER-v7`). `planner_version()` checks C205 first, then C3 (a `v<number>` there plus a Money In & Out tab). The script lists the versions it supports in `SUPPORTED_VERSIONS`, newest first: today v9 and v7.
 - **Policy: the skill supports the current and the previous planner version**, so nobody is cut off the day a new planner comes out. Older planners can still be moved across (`move-to-v9.md`).
-- **v9 is read by named ranges** (`SetupAccounts`, `SetupCategories`, `SetupPots`, `SetupLoans`, `PlanGrid`, `SetupYear`, …) with the Dec 2026 addresses in `V9_NAMED` as a fallback, and Workings figures **by their label** in column B. So inserting rows inside a list, or moving Workings rows, keeps the version. Renaming a label, a named range, a tab, or a Money In & Out column does not.
+- **v9 is read by named ranges** (`SetupAccounts`, `SetupCategories`, `SetupPots`, `SetupLoans`, `PlanGrid`, `SetupYear`, `CountDate`/`CountAcct`/`CountBal`, …) with the Dec 2026 addresses in `V9_NAMED` as a fallback, and Workings figures **by their label** in column B. So inserting rows inside a list, or moving Workings rows, keeps the version. Renaming a label, a named range, a tab, or a Money In & Out column does not.
 - **Prefer changes that keep the version.** New help text, new dropdown values the skill doesn't write, and new tabs nothing reads all stay on the same version.
-- **Any change that moves an input the skill writes, renames a tab, label or named range, or changes a special category (Move between my accounts, Balance check, the Fuliza loan type) = a new version.** When you make one:
+- **Any change that moves an input the skill writes, renames a tab, label or named range, or changes a special category (Move between my accounts, the Fuliza loan type) = a new version.** When you make one:
   1. Set the new version in the planner's Workings C3.
   2. Add it at the front of `SUPPORTED_VERSIONS`, keep the previous version, and drop the one before that.
   3. Update the v9 code in `scripts/fnsoko_tools.py` (`V9_NAMED`, the Money In & Out columns, `_wk_label` labels) and `tests/fixtures/build_v9.py`.

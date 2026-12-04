@@ -116,7 +116,7 @@ The planner sorts most M-Pesa messages the moment they arrive. What's left for y
 |---|---|---|
 | **Weekly, Sunday evening (default)** | Almost everyone | Sorts what's waiting, weekly check-in email (`insights.md` §3) |
 | **Daily, evening** | Busy wallets (business money, many payments a day) or anyone who wants questions answered while they still remember | Sorts what's waiting; emails only when something needs them, plus the Sunday check-in |
-| **Month end (last day, or the 1st)** | Everyone, on top of the weekly run | Month-end review and the month letter (`coaching-modes.md` §3), and a reminder to add Balance check rows for cash |
+| **Month end (last day, or the 1st)** | Everyone, on top of the weekly run | Month-end review and the month letter (`coaching-modes.md` §3), and a reminder to count their cash (and any account without SMS) and type it under My month-end counts on My Plan |
 
 Monthly alone is too far apart: questions pile up and people forget what payments were.
 
