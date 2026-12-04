@@ -33,7 +33,7 @@ After **every** round: the tables (labelled), the key number, one or two finding
 **v9 (Google Sheets reads, or the file):**
 - **Setup, About me:** C6 name, C8 year, C9 payday, C10 age, C11 irregular (Yes/No).
 - **Setup, My accounts** (`SetupAccounts`): every account, its type, the balance on the day their records begin and that date. A statement import already filled these where they were empty.
-- **Setup, My categories** (`SetupCategories`): add any category they need (Group Income / Bills / Everyday, Need or want, due day) and **Words to match** for payees they pay often. Keep "Move between my accounts" and "Balance check" (Transfer).
+- **Setup, My categories** (`SetupCategories`): add any category they need (Group Income / Bills / Everyday, Need or want, due day) and **Words to match** for payees they pay often. Keep "Move between my accounts" (Transfer).
 - **Setup, My savings pots** (`SetupPots`): each pot with its type (one typed **Emergency fund**), balance on the start date, and a target and date for goals.
 - **Setup, My loans** (`SetupLoans`): each loan, type, owed on the start date, interest % a year (a monthly rate × 12; Fuliza: ask them to check the current fee in the app), and "Lender says I owe" with the date if the app shows a different figure.
 - **Setup, big-picture choices** (optional, `SetupChoices`): emergency fund months, extra loan payment, which loan first, retirement age and income, return and inflation assumptions. Leave them empty when they have no view: the planner has sensible defaults.
@@ -60,7 +60,7 @@ Run these checks as facts arrive: the leak; emergency cover; whether stated inco
 
 ## §3 Month-end review
 
-1. **Does it add up?** v9: Home "Does [month] add up?" shows each account as Adds up, Something's missing (where to look: a fee, cash, a small send) or Not checked (add a **Balance check** row with today's balance, for cash and accounts without SMS or a statement). v7: the Month-End Check: VERIFIED, PROVISIONAL (with the amount not logged) or ESTIMATED (no balances). Never call a month verified yourself.
+1. **Does it add up?** v9: Home "Does [month] add up?" shows each account as Adds up, Something's missing (where to look: a fee, cash, a small send) or Not checked (for cash and accounts without SMS or a statement, type the figure under **My month-end counts** on My Plan (Date, Account, what's actually in it)). v7: the Month-End Check: VERIFIED, PROVISIONAL (with the amount not logged) or ESTIMATED (no balances). Never call a month verified yourself.
 2. **Plan vs actual** where both exist. The 3 biggest differences.
 3. **50/30/20, the Future step** and the **lifestyle check** (this month vs the 3 months before). Say Future against their step, then against the 20% guide, in shillings. If they reached their step two months in a row, suggest the next one (+3 points, up to 20%); they type it on My 50-30-20 D12 or leave it empty for the planner's suggestion. Needs over 50% are information, not something to cut. If Wants grew faster than income, name it as lifestyle creep, kindly.
 4. **Ladder**: the step and one next move.

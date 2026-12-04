@@ -12,7 +12,7 @@ cats = [['Salary','Income','–',25,'ACME LTD'],['Side hustle','Income','–'],[
  ['TV & streaming','Bills','Want',8,'NETFLIX, SHOWMAX'],['Bank & M-Pesa fees','Bills','Need',None,'TRANSACTION COST, LEDGER FEE'],
  ['Groceries','Everyday','Need',None,'NAIVAS, QUICKMART, CARREFOUR'],['Transport','Everyday','Need'],['Eating out','Everyday','Want',None,'JAVA HOUSE, KFC, ARTCAFFE'],
  ['Personal care','Everyday','Want'],['Fun & entertainment','Everyday','Want',None,'CENTURY'],['Family support','Everyday','Need',15],['Clothing','Everyday','Want',None,'MR PRICE'],
- ['Gifts & celebrations','Everyday','Want'],['Move between my accounts','Transfer','–',None,'WITHDRAW, EQUITY BULK'],['Balance check','Transfer','–']]
+ ['Gifts & celebrations','Everyday','Want'],['Move between my accounts','Transfer','–',None,'WITHDRAW, EQUITY BULK']]
 for i, c in enumerate(cats): setup[31 + i] = c
 setup[75] = ['Pot','Type','Balance on start date','Target','By when','Value now','As at','Words','Adjust']
 pots = [['Emergency fund','Emergency fund',45000,None,None,None,None,'CIC MONEY MARKET','No'],['SACCO savings','SACCO',80000,None,None,None,None,'STIMA SACCO','No'],
@@ -46,7 +46,6 @@ money = [('1 Jul 2026',None,500,'M-Pesa','Airtime & data','Safaricom bundles',35
  ('26 Jul 2026',None,11000,'M-Pesa','Fuliza','Fuliza repayment',29260,'UGKFL1T2UV','SMS'),
  ('27 Jul 2026',None,4000,'Equity Bank','Emergency fund','To CIC Money Market Fund',39700,None,'SMS'),
  ('28 Jul 2026',None,1000,'M-Pesa','Tala loan','Tala repayment',24940,'UGHF1Z5LJA','SMS'),
- ('31 Jul 2026',None,None,'Cash','Balance check','Counted my cash',2150,None,'Me'),
  ('2 Aug 2026',None,22000,'Equity Bank','Rent','Rent to landlord',12580,None,'SMS'),
  ('9 Aug 2026',None,1300,'M-Pesa','Eating out','Artcaffe',12480,'UHCCJFW8FD','SMS'),
  ('14 Aug 2026',8000,None,'M-Pesa','Side hustle','Logo design client',10060,'UHDAYVG9YQ','SMS'),
@@ -55,13 +54,16 @@ money = [('1 Jul 2026',None,500,'M-Pesa','Airtime & data','Safaricom bundles',35
 workings = {3: ['Version', 'v9 (Dec 2026)'], 40: ['Must-pay a month', 54550], 41: ['Emergency fund now', 65000], 43: ['EF target months', 6],
  38: ['Future aim for now', 0.2], 74: ['Current step', 3], 90: ['Does each month add up? (by account)'], 103: ['Month', None] + ['Not checked']*6 + ['Adds up','Adds up','Adds up',"Something's missing",'Adds up','Not checked']}
 sms = [('1 Jul 2026, 8:36 am','MPESA','UGA741VK2Y Confirmed. Ksh500.00 paid to SAFARICOM BUNDLES on 1/7/26 at 8:36 AM. New M-PESA balance is Ksh35,500.00. Transaction cost, Ksh0.00.','UGA741VK2Y','Moved')]
+plan[103] = ['📏 My month-end counts']; plan[105] = ['Date', 'Account', "What's actually in it"]
+plan[106] = [D('31 Jul 2026'), 'Cash', 2150]; plan[107] = [D('31 Aug 2026'), 'Cash', 2350]
 tabs = {'Home': {}, 'Setup': setup, 'My Plan': plan, 'Money In & Out': {}, 'My Big Picture': {}, 'SMS Inbox': {}, 'Workings': workings}
 for i, m in enumerate(money):
     tabs['Money In & Out'][6 + i] = [D(m[0]), m[1], m[2], m[3], m[4], '=group', m[5], m[6], m[7], m[8], 'Done' if m[4] else 'To sort']
 tabs['Money In & Out'][5] = ['Date','Money in','Money out','Account','Category','Group','Note / who','Balance after','Reference','Source','Status']
 for i, m in enumerate(sms): tabs['SMS Inbox'][6 + i] = list(m)
 named = {'SetupYear': 'Setup!$C$8', 'SetupAccounts': 'Setup!$B$16:$E$25', 'SetupCategories': 'Setup!$B$31:$F$70', 'SetupPots': 'Setup!$B$76:$J$90',
-         'SetupLoans': 'Setup!$B$96:$H$110', 'PlanGrid': "'My Plan'!$B$8:$O$77"}
+         'SetupLoans': 'Setup!$B$96:$H$110', 'PlanGrid': "'My Plan'!$B$8:$O$77",
+         'CountDate': "'My Plan'!$B$106:$B$165", 'CountAcct': "'My Plan'!$C$106:$C$165", 'CountBal': "'My Plan'!$D$106:$D$165"}
 wb = Workbook(); wb.remove(wb.active)
 for t, rows in tabs.items():
     ws = wb.create_sheet(t)

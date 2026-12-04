@@ -20,7 +20,7 @@ Nothing is changed in the old planner. Everything is written into a fresh v9 cop
 6. **Check it with them:**
    - **Every old row went to their main account**, because v7 had no account column. Rows that were really bank or cash can be changed in column E, or left: the month check still works from the balances.
    - **Loans:** "Owed on start date" was worked out as owed today + what the old log repaid this year − Fuliza borrowed. Ask them to compare it with the lender's app and, if they like, fill "Lender says I owe".
-   - **Pots and accounts without a starting balance** stay empty: ask for the balance on the start date, or add a Balance check row.
+   - **Pots and accounts without a starting balance** stay empty: ask for the balance on the start date, or type the figure under **My month-end counts** on My Plan (Date, Account, what's actually in it).
    - Rows the old planner had as Miscellaneous or unsorted come in as **To sort**.
 7. **Point their phone at the new planner.** The SMS shortcut or MacroDroid macro still sends to the old planner's link. They switch on the script in the new copy (**Fnsoko > Connect my phone (SMS)**) and paste the new `/exec` link into the shortcut or macro (`sms-inbox.md` Part 1). Update any scheduled task to the new planner too.
 8. Finish with Home: what the month looks like, whether it adds up, their Ladder step and one next move. Tell them to keep the old planner as it is for reference.

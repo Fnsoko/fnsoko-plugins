@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory() as t:
         c = run('check', j(planner))
         check(c.get('version') == 'FNSOKO-PLANNER-v9' and c.get('ok'), f'{planner}: check reads v9')
         check(c.get('transfer_category') == 'Move between my accounts' and c.get('fuliza_loan') == 'Fuliza', f'{planner}: Transfer category and Fuliza loan found')
+        mc = c.get('month_end_counts') or {}
+        check(len(mc.get('filled', [])) == 2 and mc.get('next_empty_row') == 108, f'{planner}: month-end counts read from My Plan')
     run('parse', os.path.join(FX, 'statements'), '--out', j('p.json'))
     s = run('sort', j('p.json'), '--planner', j('v9.xlsx'), '--out', j('s.json'))
     check(s.get('already_logged_by_sms') == 1, 'v9: a statement row already logged by SMS (same M-Pesa code) is skipped')
@@ -62,6 +64,7 @@ with tempfile.TemporaryDirectory() as t:
     check(m.get('money_rows') == 11 and m.get('to_sort') == 3, 'migrate: v7 Money Log moved, unclear rows left To sort')
     c = run('check', j('moved.xlsx'))
     check(c.get('categories', {}).get('Savings') == ['Emergency fund', 'Laptop', 'Chama'], 'migrate: savings became pots')
+    check('Balance check' not in sum(c.get('categories', {}).values(), []), 'migrate: no Balance check category (counts go on My Plan)')
     check(next((l['owed_start'] for l in c.get('loans', []) if l['name'] == 'Fuliza'), None) == 2000, 'migrate: Fuliza owed on start date nets borrowing and repayments')
     m2 = run('migrate', j('v7.xlsx'), '--into', j('v9_reads.json'), '--out', j('mw.json'))
     check(bool(json.load(open(j('mw.json')))['writes']), 'migrate: Google Sheets writes made from reads')

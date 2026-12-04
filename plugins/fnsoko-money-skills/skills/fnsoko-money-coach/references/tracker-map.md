@@ -37,7 +37,7 @@ People find hidden tabs with the **☰** button at the bottom left.
 Rules for Setup:
 - **A pot is the savings category.** Saving into a pot = a Money Out row with the pot as the category; taking money out = a Money In row on the pot. The pot typed **Emergency fund** is the one the Ladder uses.
 - **A loan is the debt category.** Borrowing (a Fuliza draw, a Tala loan) = a Money In row on the loan; paying back = a Money Out row.
-- **Transfer group:** "Move between my accounts" (the move category) and "Balance check" (a row with no amount, just the balance, for cash and banks without SMS).
+- **Transfer group:** "Move between my accounts" (the move category). There is no "Balance check" category any more (early v9 copies had one): counts go under My month-end counts on My Plan.
 - **Words to match** are what the SMS sorter looks for (longest first: "MARY ACHIENG" beats "MARY"). They only help for names that appear in messages: tills, paybills, people paid often. They are the v9 "rules": there is no My Rules tab.
 - Names are used once. My Plan and Money In & Out pick from Setup, so add or rename a category on Setup first.
 - Rows typed **below** a list are not counted. To add more, insert a row **inside** the list.
@@ -49,6 +49,7 @@ Five lists, each under a "Category | Usual month | Jan … Dec | Year" header: *
 - Plan from a low month. Irregular income: plan it at 0 or a realistic low.
 - Under each list a grey line turns into a warning when the list is full.
 - Below: **monthly check-in** (rows 82-93: priorities, what went well, what to do better) and **quarterly review** (rows 97-100).
+- **📏 My month-end counts** (header row 105, rows 106-165): B Date, C Account (from Setup), D What's actually in it. Named ranges `CountDate`, `CountAcct`, `CountBal`. At month end they count their cash and check any bank or wallet without SMS, and type it here. Workings uses these with Money In & Out's Balance after; when both have a figure for the same date, **the count wins**. Accounts that send SMS check themselves. To add one: show it, then write Date, Account, amount at the first empty row (`check` gives `month_end_counts.next_empty_row`), columns B:D only.
 
 ## Money In & Out (header row 5, rows from 6)
 
@@ -68,8 +69,8 @@ Five lists, each under a "Category | Usual month | Jan … Dec | Year" header: *
 
 - **The person's one job:** give every yellow "To sort" row a category. Home shows "📌 N to sort".
 - **Moving their own money = two rows:** an out row on the account it left, an in row on the account it reached, both on the Transfer category. Agent cash = out of M-Pesa, into Cash.
-- **Balance check:** a row with only Account, Category = Balance check and Balance after. That's how cash and banks without SMS are checked.
-- The planner checks each account each month by comparing Balance after with what the rows add up to: "Adds up", "Something's missing" or "Not checked" (Home "Does [month] add up?"; Workings "Does each month add up? (by account)"). That's step 1 of the Ladder.
+- **Month-end counts:** cash and banks without SMS are checked from **My month-end counts** on My Plan, not from a row here (below).
+- The planner checks each account each month by comparing Balance after with what the rows add up to: "Adds up", "Something's missing" or "Not checked" (Home "Does [month] add up?"; Workings "Does each month add up? (by account)"), using the month-end counts too. That's step 1 of the Ladder.
 - Write rows only at the first empty row, columns B:F and H:L. In Google Sheets send two ranges (B:F and H:L), never one range that covers G.
 
 ## SMS Inbox (hidden; header row 5, rows from 6)
@@ -97,7 +98,7 @@ Sort my SMS now · Connect my phone (SMS) · Email me weekly and month-end updat
 The script reads a v9 planner from a **reads file** as well as from an .xlsx:
 
 1. Get the named ranges once: `get_spreadsheet` with fields `namedRanges`. Turn each into `"Name": "Tab!B31:F70"`.
-2. Read each tab from A1 with `get_values`: `Setup!A1:K160`, `'My Plan'!A1:Q101`, `'Money In & Out'!A1:L<last row>`, `'SMS Inbox'!A1:F<last row>`, `Workings!A1:R120` (add more Workings rows if a label you need sits lower).
+2. Read each tab from A1 with `get_values`: `Setup!A1:K160`, `'My Plan'!A1:Q165`, `'Money In & Out'!A1:L<last row>`, `'SMS Inbox'!A1:F<last row>`, `Workings!A1:R120` (add more Workings rows if a label you need sits lower).
 3. Save `{"Setup": <values>, "My Plan": <values>, "Money In & Out": <values>, "SMS Inbox": <values>, "Workings": <values>, "_named": {...}}` as `READS.json`. Use the values exactly as the connector returns them (formatted text like "36,000" or "1 Jul 2026" is fine).
 4. Run `check`, `sort`, `write`, `insights`, `dashboard` and `migrate` with `READS.json` in place of the .xlsx.
 5. `write` and `migrate` then save **Google Sheets writes** (`{"writes": [{"range": ..., "values": [[...]]}], "value_input_option": "USER_ENTERED"}`). Show the person what will be written, then send each one with `update_values` (USER_ENTERED). Re-read before writing if the person may have typed in the meantime.
