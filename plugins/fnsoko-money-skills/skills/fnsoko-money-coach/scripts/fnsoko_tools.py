@@ -1500,8 +1500,44 @@ def write_v9(info, book, rows, rules, sorted_, answers, patch):
             opened += 1
         elif acc.get('start') == b['opening_date'] and acc.get('balance') is not None and abs(acc['balance'] - b['closing']) >= 1:
             conflicts.append({'account': acc['name'], 'typed': acc['balance'], 'statement': b['closing'], 'date': b['opening_date']})
+    # statements with no balance column: list each account-month that can't tie by itself, and write the closing
+    # balances the person gives (answers "closing_balances") into My Plan's month-end counts
+    have_count = {(c['account'], (c['date'] or '')[:7]) for c in info.get('counts', []) if c['balance'] is not None}
+    months = OrderedDict()
+    for row in rows:
+        acc = row.get('to_account') or acct_of[(row.get('account'), row.get('account_type'))]['name']
+        k = (acc, row['date'][:7])
+        m = months.setdefault(k, {'last': row['date'], 'has_balance': False})
+        m['last'] = max(m['last'], row['date'])
+        if row.get('balance') is not None and not row.get('to_account'):
+            m['has_balance'] = True
+    given = {(g.get('account'), str(g.get('date'))[:7]): g for g in answers.get('closing_balances', [])
+             if g.get('account') and g.get('date') and to_amount(g.get('balance')) is not None}
+    needed, counts_written = [], 0
+    cr = info.get('counts_first_empty')
+    cs, cr1, cc1, cr2, _ = v9_box(book, 'CountDate')
+    used = {c['row'] for c in info.get('counts', [])}
+    for (acc, mon), m in months.items():
+        if m['has_balance'] or (acc, mon) in have_count or not acc:
+            continue
+        g = given.get((acc, mon))
+        if not g:
+            needed.append({'account': acc, 'month': mon, 'date': m['last'],
+                           'ask': f"What was the {acc} balance at the end of the statement on {m['last']}?"})
+            continue
+        while cr and (cr in used) and cr <= cr2:
+            cr += 1
+        if not cr or cr > cr2:
+            needed.append({'account': acc, 'month': mon, 'date': m['last'], 'ask': 'My month-end counts is full: insert rows inside it'})
+            continue
+        patch.set(cs, cr, cc1, str(g['date'])[:10])
+        patch.set(cs, cr, cc1 + 1, acc)
+        patch.set(cs, cr, cc1 + 2, to_amount(g['balance']))
+        used.add(cr)
+        counts_written += 1
     return {'rows_written': len(rows), 'rows_to_sort': to_sort, 'rows_outside_year': len(skipped), 'new_words': new_words,
             'accounts_added': [a['name'] for a in added], 'start_balances_filled': opened, 'balance_conflicts': conflicts,
+            'closing_balances_needed': needed, 'month_end_counts_written': counts_written,
             'accounts_not_added': sorted({a['name'] for a in acct_of.values() if a.get('new') and not a.get('row')})}
 
 

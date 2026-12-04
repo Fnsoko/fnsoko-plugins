@@ -60,6 +60,16 @@ with tempfile.TemporaryDirectory() as t:
     check(i.get('ok') and i['totals']['in'] == 85000, 'v9: insights read Money In & Out (Fuliza draw and moves are not income)')
     d = run('dashboard', '--planner', j('v9_out.xlsx'), '--month', '2026-09', '--today', '2026-09-30', '--out', j('d.html'))
     check(d.get('ok'), 'v9: dashboard builds')
+    run('parse', os.path.join(FX, 'statements_no_balance'), '--out', j('pn.json'))
+    run('sort', j('pn.json'), '--planner', j('v9_reads.json'), '--out', j('sn.json'))
+    json.dump({}, open(j('an0.json'), 'w'))
+    wn = run('write', j('sn.json'), '--planner', j('v9_reads.json'), '--answers', j('an0.json'), '--out', j('wn0.json'))
+    check([x['account'] for x in wn.get('closing_balances_needed', [])] == ['Equity Bank'], 'v9: a statement with no balance column asks for the closing balance')
+    json.dump({'closing_balances': [{'account': 'Equity Bank', 'date': '2026-10-12', 'balance': 90000}]}, open(j('an1.json'), 'w'))
+    wn = run('write', j('sn.json'), '--planner', j('v9_reads.json'), '--answers', j('an1.json'), '--out', j('wn1.json'))
+    counts = [x for x in json.load(open(j('wn1.json')))['writes'] if x['range'].startswith("'My Plan'!B108")]
+    check(wn.get('month_end_counts_written') == 1 and counts and counts[0]['values'][0][1:] == ['Equity Bank', 90000.0],
+          'v9: the closing balance goes into My month-end counts')
     m = run('migrate', j('v7.xlsx'), '--into', j('v9.xlsx'), '--out', j('moved.xlsx'))
     check(m.get('money_rows') == 11 and m.get('to_sort') == 3, 'migrate: v7 Money Log moved, unclear rows left To sort')
     c = run('check', j('moved.xlsx'))
